@@ -10,7 +10,24 @@ use super::header::{
     MAX_FRAME_INFO_SIZE, MIN_FRAME_INFO_SIZE,
 };
 use crate::block::WINDOW_SIZE;
+#[cfg(feature = "how-far")]
+use crate::progress::PulseCheck;
+#[cfg(feature = "enough")]
+use crate::progress::StopCheck;
+use crate::progress::{NoCheck, ProgressCheck, StopErr};
 use crate::xxhash32::XxHash32;
+
+#[inline(always)]
+fn map_stop_frame_io(err: StopErr) -> io::Error {
+    #[cfg(feature = "enough")]
+    {
+        io::Error::from(Error::Stopped(err))
+    }
+    #[cfg(not(feature = "enough"))]
+    {
+        match err {}
+    }
+}
 
 /// A streaming `std::io::Read` and `std::io::BufRead` decompressor for the LZ4
 /// frame format (including legacy frames).
@@ -39,9 +56,29 @@ pub struct FrameDecoder<R: io::Read> {
     ext_dict_len: usize,
     dst_start: usize,
     dst_end: usize,
+    #[cfg(feature = "enough")]
+    stop: Option<Box<dyn enough::Stop + Send + Sync>>,
+    #[cfg(feature = "how-far")]
+    pulse: Option<Box<dyn how_far::Pulse + Send + Sync>>,
 }
 
 impl<R: io::Read> FrameDecoder<R> {
+    #[inline]
+    fn check_stop(&self) -> io::Result<()> {
+        #[cfg(feature = "enough")]
+        if let Some(stop) = self.stop.as_deref() {
+            stop.check()
+                .map_err(|r| io::Error::from(Error::Stopped(r)))?;
+        }
+        #[cfg(feature = "how-far")]
+        if let Some(pulse) = self.pulse.as_deref() {
+            pulse
+                .check()
+                .map_err(|r| io::Error::from(Error::Stopped(r)))?;
+        }
+        Ok(())
+    }
+
     /// Creates a new `FrameDecoder` wrapping `rdr`.
     pub fn new(rdr: R) -> FrameDecoder<R> {
         FrameDecoder {
@@ -59,7 +96,29 @@ impl<R: io::Read> FrameDecoder<R> {
             total_decoded: 0,
             max_output_size: None,
             max_block_size: None,
+            #[cfg(feature = "enough")]
+            stop: None,
+            #[cfg(feature = "how-far")]
+            pulse: None,
         }
+    }
+
+    /// Attaches cooperative cancellation (`enough::Stop`), checked every 64 KiB
+    /// inside each decoded block.
+    #[cfg(feature = "enough")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+    pub fn with_stop(mut self, stop: impl enough::Stop + 'static) -> Self {
+        self.stop = Some(Box::new(stop));
+        self
+    }
+
+    /// Attaches cooperative cancellation and uncompressed-byte progress reporting
+    /// (`how_far::Pulse`), checked and reported every 64 KiB inside each block.
+    #[cfg(feature = "how-far")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+    pub fn with_pulse(mut self, pulse: impl how_far::Pulse + 'static) -> Self {
+        self.pulse = Some(Box::new(pulse));
+        self
     }
 
     /// Limits the total number of decompressed bytes produced by this decoder.
@@ -120,6 +179,7 @@ impl<R: io::Read> FrameDecoder<R> {
     }
 
     fn read_frame_info(&mut self) -> Result<usize, io::Error> {
+        self.check_stop()?;
         let mut buffer = [0u8; MAX_FRAME_INFO_SIZE];
 
         let mut magic_buf = [0u8; MAGIC_NUMBER_SIZE];
@@ -200,6 +260,31 @@ impl<R: io::Read> FrameDecoder<R> {
     }
 
     fn read_block(&mut self) -> io::Result<usize> {
+        #[cfg(feature = "how-far")]
+        if let Some(pulse) = self.pulse.take() {
+            self.check_stop()?;
+            let mut check = PulseCheck::new(pulse.as_ref());
+            let res = self.read_block_with_progress(&mut check);
+            self.pulse = Some(pulse);
+            return res;
+        }
+        #[cfg(feature = "enough")]
+        if let Some(stop) = self.stop.take() {
+            let mut check = StopCheck::new(stop.as_ref());
+            let res = self.read_block_with_progress(&mut check);
+            self.stop = Some(stop);
+            return res;
+        }
+        self.read_block_with_progress(&mut NoCheck)
+    }
+
+    fn read_block_with_progress<P: ProgressCheck>(
+        &mut self,
+        progress: &mut P,
+    ) -> io::Result<usize> {
+        if P::ACTIVE {
+            progress.check_initial().map_err(map_stop_frame_io)?;
+        }
         debug_assert_eq!(self.dst_start, self.dst_end);
         let frame_info = self.current_frame_info.as_ref().unwrap();
         let is_legacy = frame_info.is_legacy_frame();
@@ -269,6 +354,10 @@ impl<R: io::Read> FrameDecoder<R> {
                         expected_checksum,
                     )?;
                 }
+                if P::ACTIVE {
+                    progress.record_bytes(len).map_err(map_stop_frame_io)?;
+                    progress.finish().map_err(map_stop_frame_io)?;
+                }
                 len
             }
             BlockInfo::Compressed(len) => {
@@ -309,27 +398,33 @@ impl<R: io::Read> FrameDecoder<R> {
                     let (head, tail) = self.dst.split_at_mut(self.ext_dict_offset);
                     let ext_dict = &tail[..self.ext_dict_len];
                     let end = (self.dst_start + allowed_block_out).min(head.len());
-                    crate::block::decompress::decompress_internal::<true>(
+                    crate::block::decompress::decompress_internal_with_progress::<true, _>(
                         &self.src[..len],
                         &mut head[..end],
                         self.dst_start,
                         ext_dict,
+                        progress,
                     )
                 } else {
                     let needed = self.dst_start + allowed_block_out;
                     if self.dst.len() < needed {
                         self.dst.resize(needed, 0);
                     }
-                    crate::block::decompress::decompress_internal::<false>(
+                    crate::block::decompress::decompress_internal_with_progress::<false, _>(
                         &self.src[..len],
                         &mut self.dst[..needed],
                         self.dst_start,
                         b"",
+                        progress,
                     )
                 };
 
                 match decomp_res {
                     Ok(n) => n,
+                    #[cfg(feature = "enough")]
+                    Err(crate::block::DecompressError::Stopped(r)) => {
+                        return Err(Error::Stopped(r).into());
+                    }
                     Err(crate::block::DecompressError::OutputTooSmall { .. })
                         if self.max_output_size.is_some() && allowed_block_out < max_block_size =>
                     {
@@ -379,6 +474,20 @@ impl<R: io::Read> FrameDecoder<R> {
         }
 
         Ok(self.dst_end - self.dst_start)
+    }
+
+    #[cfg(feature = "enough")]
+    pub(crate) fn fill_buf_with_progress<P: ProgressCheck>(
+        &mut self,
+        progress: &mut P,
+    ) -> io::Result<&[u8]> {
+        if self.dst_start == self.dst_end {
+            if self.current_frame_info.is_none() && self.read_frame_info()? == 0 {
+                return Ok(&[]);
+            }
+            self.read_block_with_progress(progress)?;
+        }
+        Ok(&self.dst[self.dst_start..self.dst_end])
     }
 
     fn read_more(&mut self) -> io::Result<usize> {

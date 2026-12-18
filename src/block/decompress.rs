@@ -1,9 +1,26 @@
 //! Safe LZ4 block decompression algorithm.
 
 use crate::block::{DecompressError, MINMATCH};
+#[cfg(feature = "how-far")]
+use crate::progress::PulseCheck;
+#[cfg(feature = "enough")]
+use crate::progress::StopCheck;
+use crate::progress::{CHECK_INTERVAL_BYTES, NoCheck, ProgressCheck, StopErr};
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
+
+#[inline(always)]
+fn map_stop_decompress(err: StopErr) -> DecompressError {
+    #[cfg(feature = "enough")]
+    {
+        DecompressError::Stopped(err)
+    }
+    #[cfg(not(feature = "enough"))]
+    {
+        match err {}
+    }
+}
 
 /// Upper bound on valid uncompressed bytes for a compressed LZ4 block of
 /// `compressed_len` bytes.
@@ -78,13 +95,34 @@ fn copy_overlapping(output: &mut [u8], pos: usize, start: usize, match_length: u
 /// Returns the number of bytes written (decompressed) into `output`.
 #[inline]
 pub(crate) fn decompress_internal<const USE_DICT: bool>(
-    mut input: &[u8],
+    input: &[u8],
     output: &mut [u8],
     initial_output_pos: usize,
     ext_dict: &[u8],
 ) -> Result<usize, DecompressError> {
+    decompress_internal_with_progress::<USE_DICT, NoCheck>(
+        input,
+        output,
+        initial_output_pos,
+        ext_dict,
+        &mut NoCheck,
+    )
+}
+
+#[inline]
+pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool, P: ProgressCheck>(
+    mut input: &[u8],
+    output: &mut [u8],
+    initial_output_pos: usize,
+    ext_dict: &[u8],
+    progress: &mut P,
+) -> Result<usize, DecompressError> {
+    if P::ACTIVE {
+        progress.check_initial().map_err(map_stop_decompress)?;
+    }
     assert!(initial_output_pos <= output.len());
     let mut output_pos = initial_output_pos;
+    let mut last_reported_pos = initial_output_pos;
     const SAFE_INPUT_MARGIN: usize = 16 /* literal copy */ + 2 /* u16 match offset */;
     let mut safe_output_margin = 16 /* literal copy */ + 18 /* match copy */;
     if USE_DICT {
@@ -92,6 +130,12 @@ pub(crate) fn decompress_internal<const USE_DICT: bool>(
     }
 
     loop {
+        if P::ACTIVE && output_pos - last_reported_pos >= CHECK_INTERVAL_BYTES {
+            progress
+                .record_bytes(output_pos - last_reported_pos)
+                .map_err(map_stop_decompress)?;
+            last_reported_pos = output_pos;
+        }
         let Some((&token, rest)) = input.split_first() else {
             return Err(DecompressError::ExpectedAnotherByte);
         };
@@ -216,6 +260,13 @@ pub(crate) fn decompress_internal<const USE_DICT: bool>(
         output_pos += match_length;
     }
 
+    if P::ACTIVE {
+        progress
+            .record_bytes(output_pos - last_reported_pos)
+            .map_err(map_stop_decompress)?;
+        progress.finish().map_err(map_stop_decompress)?;
+    }
+
     Ok(output_pos - initial_output_pos)
 }
 
@@ -338,6 +389,83 @@ pub fn decompress_size_prepended_into(
         });
     }
     decompress_internal::<false>(block, &mut output[..declared_size], 0, b"")
+}
+
+/// Decompresses all bytes of `input` into `output` with cooperative
+/// cancellation via `enough::Stop` (checked every 256 KiB of output).
+#[cfg(feature = "enough")]
+#[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+#[inline]
+pub fn decompress_into_with_stop(
+    input: &[u8],
+    output: &mut [u8],
+    stop: &dyn enough::Stop,
+) -> Result<usize, DecompressError> {
+    let mut check = StopCheck::new(stop);
+    decompress_internal_with_progress::<false, _>(input, output, 0, b"", &mut check)
+}
+
+/// Decompresses all bytes of `input` into `output` with cooperative
+/// cancellation and byte progress reporting via `how_far::Pulse`.
+#[cfg(feature = "how-far")]
+#[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+#[inline]
+pub fn decompress_into_with_pulse(
+    input: &[u8],
+    output: &mut [u8],
+    pulse: &dyn how_far::Pulse,
+) -> Result<usize, DecompressError> {
+    let mut check = PulseCheck::new(pulse);
+    decompress_internal_with_progress::<false, _>(input, output, 0, b"", &mut check)
+}
+
+/// Decompresses size-prepended LZ4 block data into a new `Vec<u8>`, enforcing
+/// `max_output_size` and cooperative cancellation via `enough::Stop`.
+#[cfg(all(feature = "alloc", feature = "enough"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "alloc", feature = "enough"))))]
+pub fn decompress_size_prepended_with_limit_and_stop(
+    input: &[u8],
+    max_output_size: usize,
+    stop: &dyn enough::Stop,
+) -> Result<Vec<u8>, DecompressError> {
+    stop.check()?;
+    let (uncompressed_size, block) = super::split_uncompressed_size(input)?;
+    if uncompressed_size > max_output_size {
+        return Err(DecompressError::OutputTooLarge {
+            expected: uncompressed_size,
+            max: max_output_size,
+        });
+    }
+    let alloc_len = uncompressed_size.min(max_possible_uncompressed_size(block.len()));
+    let mut decompressed = try_alloc_zeroed(alloc_len)?;
+    let decomp_len = decompress_into_with_stop(block, &mut decompressed, stop)?;
+    decompressed.truncate(decomp_len);
+    Ok(decompressed)
+}
+
+/// Decompresses size-prepended LZ4 block data into a new `Vec<u8>`, enforcing
+/// `max_output_size`, cooperative cancellation, and byte progress via
+/// `how_far::Pulse`.
+#[cfg(feature = "how-far")]
+#[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+pub fn decompress_size_prepended_with_limit_and_pulse(
+    input: &[u8],
+    max_output_size: usize,
+    pulse: &dyn how_far::Pulse,
+) -> Result<Vec<u8>, DecompressError> {
+    pulse.check()?;
+    let (uncompressed_size, block) = super::split_uncompressed_size(input)?;
+    if uncompressed_size > max_output_size {
+        return Err(DecompressError::OutputTooLarge {
+            expected: uncompressed_size,
+            max: max_output_size,
+        });
+    }
+    let alloc_len = uncompressed_size.min(max_possible_uncompressed_size(block.len()));
+    let mut decompressed = try_alloc_zeroed(alloc_len)?;
+    let decomp_len = decompress_into_with_pulse(block, &mut decompressed, pulse)?;
+    decompressed.truncate(decomp_len);
+    Ok(decompressed)
 }
 
 /// Decompresses all bytes of `input` into a new `Vec<u8>`.

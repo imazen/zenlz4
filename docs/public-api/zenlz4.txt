@@ -6,16 +6,16 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenlz4.txt 165 lines (supported surface) | zenlz4.features.txt 0 added (features: alloc,frame,std) | zenlz4.internal.txt 7 lines (7 hidden + 0 excluded-feature)
+# files: zenlz4.txt 147 lines (supported surface) | zenlz4.features.txt 30 added (features: alloc,enough,frame,how-far,std) | zenlz4.internal.txt 7 lines (7 hidden + 0 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary
 #
-#   pub modules                                 5
-#   pub types (struct/enum/trait/alias)        13
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)        10
 #   pub consts/statics                         12
 #   free functions                             29
-#   inherent methods                           45
+#   inherent methods                           29
 #   struct fields                              11
 #   enum variants                              37
 #   trait roster entries (type × trait)        46
@@ -23,13 +23,11 @@
 #   auto-trait exceptions                       4
 #
 # per-module pub lines:
-#   (root)                           19
+#   (root)                           17
 #   block                            49
-#   compress_frame                    2
-#   decompress_frame                  1
-#   frame                            81
+#   frame                            65
 
-## items (149 lines)
+## items (131 lines)
 
 pub mod zenlz4
 pub mod block
@@ -84,24 +82,6 @@ pub fn block::try_compress(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, b
 pub fn block::try_compress_prepend_size(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
 pub fn block::try_compress_prepend_size_with_dict(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
 pub fn block::try_compress_with_dict(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
-pub mod compress_frame
-pub fn frame::FrameEncoder<W>::auto_finish(self) -> frame::AutoFinishEncoder<W>
-pub fn frame::FrameEncoder<W>::finish(self) -> core::result::Result<W, frame::Error>
-pub fn frame::FrameEncoder<W>::frame_info(&self) -> &frame::FrameInfo
-pub fn frame::FrameEncoder<W>::get_mut(&mut self) -> &mut W
-pub fn frame::FrameEncoder<W>::get_ref(&self) -> &W
-pub fn frame::FrameEncoder<W>::into_inner(self) -> W
-pub fn frame::FrameEncoder<W>::new(W) -> Self
-pub fn frame::FrameEncoder<W>::try_finish(&mut self) -> core::result::Result<(), frame::Error>
-pub fn frame::FrameEncoder<W>::with_info(W, frame::FrameInfo) -> Self
-pub mod decompress_frame
-pub fn frame::FrameDecoder<R>::frame_info(&self) -> core::option::Option<&frame::FrameInfo>
-pub fn frame::FrameDecoder<R>::get_mut(&mut self) -> &mut R
-pub fn frame::FrameDecoder<R>::get_ref(&self) -> &R
-pub fn frame::FrameDecoder<R>::into_inner(self) -> R
-pub fn frame::FrameDecoder<R>::new(R) -> frame::FrameDecoder<R>
-pub fn frame::FrameDecoder<R>::with_max_block_size(self, frame::BlockSize) -> Self
-pub fn frame::FrameDecoder<R>::with_max_output_size(self, u64) -> Self
 pub mod frame
 pub enum frame::BlockMode
 pub frame::BlockMode::Independent
@@ -138,8 +118,8 @@ pub frame::Error::SkippableFrame(u32)
 pub frame::Error::UnsupportedBlockSize(u8)
 pub frame::Error::UnsupportedVersion(u8)
 pub frame::Error::WrongMagicNumber
-pub struct frame::AutoFinishEncoder<W: core::io::write::Write> [also: compress_frame]
-pub struct frame::FrameDecoder<R: alloc::io::read::Read> [also: decompress_frame]
+pub struct frame::AutoFinishEncoder<W: core::io::write::Write>
+pub struct frame::FrameDecoder<R: alloc::io::read::Read>
 pub fn frame::FrameDecoder<R>::frame_info(&self) -> core::option::Option<&frame::FrameInfo>
 pub fn frame::FrameDecoder<R>::get_mut(&mut self) -> &mut R
 pub fn frame::FrameDecoder<R>::get_ref(&self) -> &R
@@ -147,7 +127,7 @@ pub fn frame::FrameDecoder<R>::into_inner(self) -> R
 pub fn frame::FrameDecoder<R>::new(R) -> frame::FrameDecoder<R>
 pub fn frame::FrameDecoder<R>::with_max_block_size(self, frame::BlockSize) -> Self
 pub fn frame::FrameDecoder<R>::with_max_output_size(self, u64) -> Self
-pub struct frame::FrameEncoder<W: core::io::write::Write> [also: compress_frame]
+pub struct frame::FrameEncoder<W: core::io::write::Write>
 pub fn frame::FrameEncoder<W>::auto_finish(self) -> frame::AutoFinishEncoder<W>
 pub fn frame::FrameEncoder<W>::finish(self) -> core::result::Result<W, frame::Error>
 pub fn frame::FrameEncoder<W>::frame_info(&self) -> &frame::FrameInfo

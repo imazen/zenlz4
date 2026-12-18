@@ -19,8 +19,8 @@ fn load_source_corpus() -> Vec<u8> {
         "src/block/decompress.rs",
         "src/frame/mod.rs",
         "src/frame/header.rs",
-        "src/frame/compress.rs",
-        "src/frame/decompress.rs",
+        "src/frame/encoder.rs",
+        "src/frame/decoder.rs",
     ] {
         let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("failed to read {p}: {e}"));
         out.extend_from_slice(&bytes);

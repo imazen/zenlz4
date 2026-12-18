@@ -53,13 +53,17 @@ jobs:
         run: |
           cargo test --no-default-features --lib --test no_alloc
           cargo test --no-default-features --features alloc --lib
+          cargo test --no-default-features --features enough --lib --test no_alloc
           cargo test --no-default-features --features std --lib
+          cargo test --features enough --lib --test cancellation
           cargo test --all-features --lib --tests
+          cargo test --release --all-features --test cancellation
       - name: Check benches compile
         run: cargo test --no-run --benches --all-features
       - name: Check wasm32-unknown-unknown
         run: |
           cargo check --target wasm32-unknown-unknown --no-default-features
+          cargo check --target wasm32-unknown-unknown --no-default-features --features enough
           cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
           RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
 
@@ -94,6 +98,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo clippy --no-default-features --lib --test no_alloc -- -D warnings
+      - run: cargo clippy --no-default-features --features enough --lib -- -D warnings
       - run: cargo clippy --no-default-features --features alloc --lib -- -D warnings
 
   fmt:
@@ -144,6 +149,7 @@ jobs:
           toolchain: "1.85.0"
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --lib
-      - run: cargo check --lib --all-features
+      - run: cargo check --lib --features enough
       - run: cargo check --lib --no-default-features
+      - run: cargo check --lib --no-default-features --features enough
       - run: cargo check --lib --no-default-features --features alloc

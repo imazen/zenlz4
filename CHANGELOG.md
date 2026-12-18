@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One-shot LZ4 frame helpers (`compress_frame`, `compress_frame_with_info`, `decompress_frame`, `decompress_frame_with_limit` — also `frame::{compress, compress_with_info, decompress, decompress_with_limit}`) with a 1 GiB default decompression cap and concatenated-frame support.
 - Bounded & fallible block APIs: `block::decompress_size_prepended_with_limit`, `block::decompress_size_prepended_with_limit_and_dict`, `block::decompress_size_prepended_into` (heapless), `block::try_compress*`, `CompressTable::{try_small, try_large, compress_into, try_compress, try_compress_prepend_size}`, `block::max_compressed_size`, `block::checked_max_compressed_size`, and `block::split_uncompressed_size`.
 - Configurable `FrameDecoder::with_max_output_size` and `FrameDecoder::with_max_block_size` limits enforced prior to buffer allocation and per block.
-- Encapsulated `FrameInfo` (private fields with `with_*` builders and getters, content checksum enabled by default), writer-first `FrameEncoder::with_info(wtr, info)`, and opaque `CompressTable`.
+- Encapsulated `FrameInfo` (private fields with `with_*` builders and getters, content checksum enabled by default), writer-first `FrameEncoder::with_info(wtr, info)` with lazy fallible table allocation, and opaque `CompressTable`.
+- Optional compile-time `enough` (`*_with_stop`, `FrameEncoder::with_stop`, `FrameDecoder::with_stop`, `enough::AsStopReason` on all error types) and `how-far` (`*_with_pulse`, `FrameEncoder::with_pulse`, `FrameDecoder::with_pulse`) features (both off by default; zero-cost compiled out on non-cancellable paths; verified with `how-far-really` diagnostics at 64 KiB inner-loop cadence).
 - Diagnostic `{ expected, actual }` fields on `block::CompressError::OutputTooSmall`.
 
 ### Fixed

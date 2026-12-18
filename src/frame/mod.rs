@@ -25,15 +25,15 @@
 
 use std::{
     fmt,
-    io::{self, Read as _, Write as _},
+    io::{self, BufRead as _, Write as _},
 };
 
-pub(crate) mod compress;
-pub(crate) mod decompress;
+pub(crate) mod decoder;
+pub(crate) mod encoder;
 pub(crate) mod header;
 
-pub use compress::{AutoFinishEncoder, FrameEncoder};
-pub use decompress::FrameDecoder;
+pub use decoder::FrameDecoder;
+pub use encoder::{AutoFinishEncoder, FrameEncoder};
 pub use header::{BlockMode, BlockSize, FrameInfo};
 
 /// Default maximum decompressed output size enforced by [`decompress`]
@@ -98,6 +98,31 @@ pub enum Error {
     },
     /// Failed to allocate an internal frame buffer.
     AllocationFailed,
+    /// Operation was cancelled via cooperative cancellation (`enough` / `how-far`).
+    #[cfg(feature = "enough")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+    Stopped(enough::StopReason),
+}
+
+#[cfg(feature = "enough")]
+impl From<enough::StopReason> for Error {
+    #[inline]
+    fn from(reason: enough::StopReason) -> Self {
+        Self::Stopped(reason)
+    }
+}
+
+#[cfg(feature = "enough")]
+impl enough::AsStopReason for Error {
+    #[inline]
+    fn as_stop_reason(&self) -> Option<enough::StopReason> {
+        match self {
+            Self::Stopped(reason) => Some(*reason),
+            Self::CompressionError(e) => e.as_stop_reason(),
+            Self::DecompressionError(e) => e.as_stop_reason(),
+            _ => None,
+        }
+    }
 }
 
 impl From<Error> for io::Error {
@@ -111,6 +136,8 @@ impl From<Error> for io::Error {
             | Error::DictionaryNotSupported
             | Error::OutputTooLarge { .. }
             | Error::BlockSizeExceeded { .. } => io::Error::other(e),
+            #[cfg(feature = "enough")]
+            Error::Stopped(_) => io::Error::other(e),
             Error::WrongMagicNumber
             | Error::UnsupportedBlockSize(..)
             | Error::UnsupportedVersion(..)
@@ -179,6 +206,8 @@ impl fmt::Display for Error {
                 "LZ4 frame block size {block_size} exceeds configured limit of {max_block_size}"
             ),
             Self::AllocationFailed => f.write_str("failed to allocate LZ4 frame buffer"),
+            #[cfg(feature = "enough")]
+            Self::Stopped(reason) => write!(f, "LZ4 frame operation stopped: {reason}"),
         }
     }
 }
@@ -223,10 +252,105 @@ pub fn decompress_with_limit(input: &[u8], max_output_size: usize) -> Result<Vec
     let mut decoder = FrameDecoder::new(input).with_max_output_size(max_output_size as u64);
     let mut out = Vec::new();
     loop {
-        decoder.read_to_end(&mut out).map_err(Error::from)?;
+        loop {
+            let chunk = decoder.fill_buf().map_err(Error::from)?;
+            if chunk.is_empty() {
+                break;
+            }
+            let len = chunk.len();
+            out.try_reserve(len).map_err(|_| Error::AllocationFailed)?;
+            out.extend_from_slice(chunk);
+            decoder.consume(len);
+        }
         if decoder.get_ref().is_empty() {
             break;
         }
     }
+    Ok(out)
+}
+
+/// Compresses `input` into an LZ4 frame with cooperative cancellation via
+/// `enough::Stop` (checked every 64 KiB inside each block).
+#[cfg(feature = "enough")]
+#[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+pub fn compress_with_stop(
+    input: &[u8],
+    frame_info: FrameInfo,
+    stop: &dyn enough::Stop,
+) -> Result<Vec<u8>, Error> {
+    let mut check = crate::progress::StopCheck::new(stop);
+    FrameEncoder::with_info(Vec::new(), frame_info).compress_all_with_progress(input, &mut check)
+}
+
+/// Compresses `input` into an LZ4 frame with cooperative cancellation and
+/// uncompressed-byte progress reporting via `how_far::Pulse` (checked and
+/// reported every 64 KiB inside each block).
+#[cfg(feature = "how-far")]
+#[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+pub fn compress_with_pulse(
+    input: &[u8],
+    frame_info: FrameInfo,
+    pulse: &dyn how_far::Pulse,
+) -> Result<Vec<u8>, Error> {
+    let mut check = crate::progress::PulseCheck::new(pulse);
+    FrameEncoder::with_info(Vec::new(), frame_info).compress_all_with_progress(input, &mut check)
+}
+
+/// Decompresses one or more concatenated LZ4 frames from `input` into a
+/// `Vec<u8>`, enforcing `max_output_size` and cooperative cancellation via
+/// `enough::Stop` (checked every 64 KiB inside each block).
+#[cfg(feature = "enough")]
+#[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+pub fn decompress_with_limit_and_stop(
+    input: &[u8],
+    max_output_size: usize,
+    stop: &dyn enough::Stop,
+) -> Result<Vec<u8>, Error> {
+    let mut check = crate::progress::StopCheck::new(stop);
+    decompress_with_limit_and_progress(input, max_output_size, &mut check)
+}
+
+/// Decompresses one or more concatenated LZ4 frames from `input` into a
+/// `Vec<u8>`, enforcing `max_output_size`, cooperative cancellation, and
+/// uncompressed-byte progress reporting via `how_far::Pulse` (checked and
+/// reported every 64 KiB inside each block).
+#[cfg(feature = "how-far")]
+#[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+pub fn decompress_with_limit_and_pulse(
+    input: &[u8],
+    max_output_size: usize,
+    pulse: &dyn how_far::Pulse,
+) -> Result<Vec<u8>, Error> {
+    let mut check = crate::progress::PulseCheck::new(pulse);
+    decompress_with_limit_and_progress(input, max_output_size, &mut check)
+}
+
+#[cfg(feature = "enough")]
+fn decompress_with_limit_and_progress<P: crate::progress::ProgressCheck>(
+    input: &[u8],
+    max_output_size: usize,
+    progress: &mut P,
+) -> Result<Vec<u8>, Error> {
+    progress.check_initial().map_err(Error::Stopped)?;
+    let mut decoder = FrameDecoder::new(input).with_max_output_size(max_output_size as u64);
+    let mut out = Vec::new();
+    loop {
+        loop {
+            let chunk = decoder
+                .fill_buf_with_progress(progress)
+                .map_err(Error::from)?;
+            if chunk.is_empty() {
+                break;
+            }
+            let len = chunk.len();
+            out.try_reserve(len).map_err(|_| Error::AllocationFailed)?;
+            out.extend_from_slice(chunk);
+            decoder.consume(len);
+        }
+        if decoder.get_ref().is_empty() {
+            break;
+        }
+    }
+    progress.finish().map_err(Error::Stopped)?;
     Ok(out)
 }

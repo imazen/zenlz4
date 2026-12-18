@@ -66,6 +66,10 @@
 //! - `std` *(default, implies `alloc`)*: `std::io` and `std::error::Error`
 //!   integration.
 //! - `alloc` *(implied by `std`)*: allocating convenience APIs returning `Vec<u8>`.
+//! - `enough` *(optional)*: cooperative cancellation via `enough::Stop` (works
+//!   in heapless `no_std`, MSRV 1.85).
+//! - `how-far` *(optional, implies `alloc` and `enough`)*: cooperative
+//!   cancellation and byte progress reporting via `how_far::Pulse` (Rust 1.88+).
 //!
 //! With `default-features = false`, `zenlz4` is `no_std` and heapless, providing
 //! the `_into` block APIs and [`block::CompressTable`].
@@ -89,6 +93,7 @@ pub mod block;
 pub mod frame;
 
 mod fastcpy;
+mod progress;
 mod sink;
 #[cfg(feature = "frame")]
 mod xxhash32;
@@ -98,4 +103,16 @@ mod xxhash32;
 pub use frame::{
     compress as compress_frame, compress_with_info as compress_frame_with_info,
     decompress as decompress_frame, decompress_with_limit as decompress_frame_with_limit,
+};
+#[cfg(all(feature = "frame", feature = "how-far"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "frame", feature = "how-far"))))]
+pub use frame::{
+    compress_with_pulse as compress_frame_with_pulse,
+    decompress_with_limit_and_pulse as decompress_frame_with_limit_and_pulse,
+};
+#[cfg(all(feature = "frame", feature = "enough"))]
+#[cfg_attr(docsrs, doc(cfg(all(feature = "frame", feature = "enough"))))]
+pub use frame::{
+    compress_with_stop as compress_frame_with_stop,
+    decompress_with_limit_and_stop as decompress_frame_with_limit_and_stop,
 };

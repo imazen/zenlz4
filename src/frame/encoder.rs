@@ -3,12 +3,17 @@ use std::{
     io::{self, Write},
 };
 
+#[cfg(feature = "how-far")]
+use crate::progress::PulseCheck;
+#[cfg(feature = "enough")]
+use crate::progress::StopCheck;
 use crate::{
     block::{
         WINDOW_SIZE,
-        compress::compress_internal,
+        compress::compress_internal_with_progress,
         hashtable::{HashTable, HashTable4K},
     },
+    progress::{NoCheck, ProgressCheck},
     sink::try_vec_sink_for_compression,
     xxhash32::XxHash32,
 };
@@ -33,7 +38,7 @@ pub struct FrameEncoder<W: io::Write> {
     ext_dict_offset: usize,
     ext_dict_len: usize,
     src_stream_offset: usize,
-    compression_table: HashTable4K,
+    compression_table: Option<HashTable4K>,
     w: W,
     content_hasher: XxHash32,
     content_len: u64,
@@ -41,10 +46,35 @@ pub struct FrameEncoder<W: io::Write> {
     is_frame_open: bool,
     data_to_frame_written: bool,
     frame_info: FrameInfo,
+    #[cfg(feature = "enough")]
+    stop: Option<Box<dyn enough::Stop + Send + Sync>>,
+    #[cfg(feature = "how-far")]
+    pulse: Option<Box<dyn how_far::Pulse + Send + Sync>>,
 }
 
 impl<W: io::Write> FrameEncoder<W> {
+    #[inline]
+    fn check_stop(&self) -> io::Result<()> {
+        #[cfg(feature = "enough")]
+        if let Some(stop) = self.stop.as_deref() {
+            stop.check()
+                .map_err(|r| io::Error::from(Error::Stopped(r)))?;
+        }
+        #[cfg(feature = "how-far")]
+        if let Some(pulse) = self.pulse.as_deref() {
+            pulse
+                .check()
+                .map_err(|r| io::Error::from(Error::Stopped(r)))?;
+        }
+        Ok(())
+    }
+
     fn init(&mut self) -> io::Result<()> {
+        if self.compression_table.is_none() {
+            let table =
+                HashTable4K::try_new().map_err(|_| io::Error::from(Error::AllocationFailed))?;
+            self.compression_table = Some(table);
+        }
         let max_block_size = self.frame_info.block_size().get_size();
         let src_size = if self.frame_info.block_mode() == BlockMode::Linked {
             max_block_size * 2 + WINDOW_SIZE
@@ -77,11 +107,14 @@ impl<W: io::Write> FrameEncoder<W> {
     }
 
     /// Creates a new `FrameEncoder` wrapping `wtr` with the given [`FrameInfo`].
+    ///
+    /// Internal buffers and the 16 KiB compression hash table are allocated
+    /// lazily and fallibly on the first write.
     pub fn with_info(wtr: W, frame_info: FrameInfo) -> Self {
         FrameEncoder {
             src: Vec::new(),
             w: wtr,
-            compression_table: HashTable4K::new(),
+            compression_table: None,
             content_hasher: XxHash32::new(0),
             content_len: 0,
             dst: Vec::new(),
@@ -93,7 +126,29 @@ impl<W: io::Write> FrameEncoder<W> {
             ext_dict_offset: 0,
             ext_dict_len: 0,
             src_stream_offset: 0,
+            #[cfg(feature = "enough")]
+            stop: None,
+            #[cfg(feature = "how-far")]
+            pulse: None,
         }
+    }
+
+    /// Attaches cooperative cancellation (`enough::Stop`), checked every 64 KiB
+    /// inside each compressed block.
+    #[cfg(feature = "enough")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+    pub fn with_stop(mut self, stop: impl enough::Stop + 'static) -> Self {
+        self.stop = Some(Box::new(stop));
+        self
+    }
+
+    /// Attaches cooperative cancellation and uncompressed-byte progress reporting
+    /// (`how_far::Pulse`), checked and reported every 64 KiB inside each block.
+    #[cfg(feature = "how-far")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+    pub fn with_pulse(mut self, pulse: impl how_far::Pulse + 'static) -> Self {
+        self.pulse = Some(Box::new(pulse));
+        self
     }
 
     /// Creates a new `FrameEncoder` wrapping `wtr` with default [`FrameInfo`]
@@ -117,6 +172,7 @@ impl<W: io::Write> FrameEncoder<W> {
     /// Flushes buffered bytes and writes the frame terminator if a frame is open
     /// (or writes a valid empty frame if nothing has been written yet).
     pub fn try_finish(&mut self) -> Result<(), Error> {
+        self.check_stop()?;
         match self.flush() {
             Ok(()) => {
                 if !self.is_frame_open && !self.data_to_frame_written {
@@ -171,6 +227,7 @@ impl<W: io::Write> FrameEncoder<W> {
     }
 
     fn begin_frame(&mut self, buf_len: usize) -> io::Result<()> {
+        self.check_stop()?;
         if self.frame_info.block_size() == BlockSize::Auto {
             self.frame_info
                 .set_block_size(BlockSize::from_buf_length(buf_len));
@@ -189,19 +246,45 @@ impl<W: io::Write> FrameEncoder<W> {
             self.src_end = 0;
             self.ext_dict_len = 0;
             self.content_hasher = XxHash32::new(0);
-            self.compression_table.clear();
+            if let Some(table) = self.compression_table.as_mut() {
+                table.clear();
+            }
         }
         Ok(())
     }
 
     fn write_block(&mut self) -> io::Result<()> {
+        #[cfg(feature = "how-far")]
+        if let Some(pulse) = self.pulse.take() {
+            // Also honor any paired `stop` before entering the block.
+            self.check_stop()?;
+            let mut check = PulseCheck::new(pulse.as_ref());
+            let res = self.write_block_with_progress(&mut check);
+            self.pulse = Some(pulse);
+            return res;
+        }
+        #[cfg(feature = "enough")]
+        if let Some(stop) = self.stop.take() {
+            let mut check = StopCheck::new(stop.as_ref());
+            let res = self.write_block_with_progress(&mut check);
+            self.stop = Some(stop);
+            return res;
+        }
+        self.write_block_with_progress(&mut NoCheck)
+    }
+
+    fn write_block_with_progress<P: ProgressCheck>(&mut self, progress: &mut P) -> io::Result<()> {
         debug_assert!(self.is_frame_open);
         let max_block_size = self.frame_info.block_size().get_size();
         debug_assert!(self.src_end - self.src_start <= max_block_size);
 
+        let table = self
+            .compression_table
+            .as_mut()
+            .expect("compression_table initialized in begin_frame");
+
         if self.src_stream_offset + max_block_size + WINDOW_SIZE >= u32::MAX as usize / 2 {
-            self.compression_table
-                .reposition((self.src_stream_offset - self.ext_dict_len) as u32);
+            table.reposition((self.src_stream_offset - self.ext_dict_len) as u32);
             self.src_stream_offset = self.ext_dict_len;
         }
 
@@ -214,31 +297,41 @@ impl<W: io::Write> FrameEncoder<W> {
 
         let compress_result = if self.ext_dict_len != 0 {
             debug_assert_eq!(self.frame_info.block_mode(), BlockMode::Linked);
-            compress_internal::<_, true>(
+            compress_internal_with_progress::<_, true, _>(
                 input,
                 self.src_start,
                 &mut sink,
-                &mut self.compression_table,
+                table,
                 &self.src[self.ext_dict_offset..self.ext_dict_offset + self.ext_dict_len],
                 self.src_stream_offset,
+                progress,
             )
         } else {
-            compress_internal::<_, false>(
+            compress_internal_with_progress::<_, false, _>(
                 input,
                 self.src_start,
                 &mut sink,
-                &mut self.compression_table,
+                table,
                 b"",
                 self.src_stream_offset,
+                progress,
             )
         };
 
-        let (block_info, block_data) = match compress_result.map_err(Error::CompressionError)? {
-            comp_len if comp_len < src.len() => (
+        let comp_len = match compress_result {
+            Ok(n) => n,
+            #[cfg(feature = "enough")]
+            Err(crate::block::CompressError::Stopped(r)) => return Err(Error::Stopped(r).into()),
+            Err(e) => return Err(Error::CompressionError(e).into()),
+        };
+
+        let (block_info, block_data) = if comp_len < src.len() {
+            (
                 BlockInfo::Compressed(comp_len as u32),
                 &self.dst[..comp_len],
-            ),
-            _ => (BlockInfo::Uncompressed(src.len() as u32), src),
+            )
+        } else {
+            (BlockInfo::Uncompressed(src.len() as u32), src)
         };
 
         let mut block_info_buffer = [0u8; BLOCK_INFO_SIZE];
@@ -286,6 +379,45 @@ impl<W: io::Write> FrameEncoder<W> {
         debug_assert!(self.src_start <= self.src_end);
         debug_assert!(self.src_start + max_block_size <= self.src.capacity());
         Ok(())
+    }
+
+    #[cfg(feature = "enough")]
+    pub(crate) fn compress_all_with_progress<P: ProgressCheck>(
+        mut self,
+        mut buf: &[u8],
+        progress: &mut P,
+    ) -> Result<W, Error> {
+        progress.check_initial().map_err(Error::Stopped)?;
+        if !self.is_frame_open && !buf.is_empty() {
+            self.begin_frame(buf.len()).map_err(Error::from)?;
+        }
+        while !buf.is_empty() {
+            let src_filled = self.src_end - self.src_start;
+            let max_fill_len = self.frame_info.block_size().get_size() - src_filled;
+            if max_fill_len == 0 {
+                self.write_block_with_progress(progress)
+                    .map_err(Error::from)?;
+                debug_assert_eq!(self.src_end, self.src_start);
+                continue;
+            }
+            let fill_len = max_fill_len.min(buf.len());
+            vec_copy_overwriting(&mut self.src, self.src_end, &buf[..fill_len]);
+            buf = &buf[fill_len..];
+            self.src_end += fill_len;
+        }
+        if self.src_start != self.src_end {
+            self.write_block_with_progress(progress)
+                .map_err(Error::from)?;
+        }
+        if !self.is_frame_open && !self.data_to_frame_written {
+            self.begin_frame(0).map_err(Error::from)?;
+        }
+        if self.is_frame_open {
+            self.end_frame()?;
+            self.data_to_frame_written = true;
+        }
+        progress.finish().map_err(Error::Stopped)?;
+        Ok(self.w)
     }
 }
 
