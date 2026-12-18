@@ -157,7 +157,7 @@ pub(crate) fn compress_internal<T: HashTable, const USE_DICT: bool>(
     ext_dict: &[u8],
     input_stream_offset: usize,
 ) -> Result<usize, CompressError> {
-    compress_internal_with_progress::<T, USE_DICT>(
+    compress_internal_core::<T, USE_DICT, false>(
         input,
         input_pos,
         output,
@@ -168,7 +168,7 @@ pub(crate) fn compress_internal<T: HashTable, const USE_DICT: bool>(
     )
 }
 
-#[inline(never)]
+#[inline]
 pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool>(
     input: &[u8],
     input_pos: usize,
@@ -178,8 +178,40 @@ pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool
     input_stream_offset: usize,
     progress: &mut Progress<'_>,
 ) -> Result<usize, CompressError> {
-    let track_progress = progress.is_active();
-    if track_progress {
+    if progress.is_active() {
+        compress_internal_core::<T, USE_DICT, true>(
+            input,
+            input_pos,
+            output,
+            dict,
+            ext_dict,
+            input_stream_offset,
+            progress,
+        )
+    } else {
+        compress_internal_core::<T, USE_DICT, false>(
+            input,
+            input_pos,
+            output,
+            dict,
+            ext_dict,
+            input_stream_offset,
+            progress,
+        )
+    }
+}
+
+#[inline(never)]
+fn compress_internal_core<T: HashTable, const USE_DICT: bool, const CHECK: bool>(
+    input: &[u8],
+    input_pos: usize,
+    output: &mut SliceSink<'_>,
+    dict: &mut T,
+    ext_dict: &[u8],
+    input_stream_offset: usize,
+    progress: &mut Progress<'_>,
+) -> Result<usize, CompressError> {
+    if CHECK {
         progress.check_initial().map_err(map_stop_compress)?;
     }
     assert!(input_pos <= input.len());
@@ -209,7 +241,7 @@ pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool
     let output_start_pos = output.pos();
     if block_len < LZ4_MIN_LENGTH {
         handle_last_literals(output, input, input_pos);
-        if track_progress {
+        if CHECK {
             progress
                 .record_bytes(block_len)
                 .map_err(map_stop_compress)?;
@@ -223,7 +255,7 @@ pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool
     let mut literal_start = input_pos;
     let mut cur = input_pos;
     let mut last_reported_cur = input_pos;
-    let mut next_check_cur = if track_progress {
+    let mut next_check_cur = if CHECK {
         input_pos.saturating_add(CHECK_INTERVAL_BYTES)
     } else {
         usize::MAX
@@ -236,7 +268,7 @@ pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool
     }
 
     loop {
-        if cur >= next_check_cur {
+        if CHECK && cur >= next_check_cur {
             progress
                 .record_bytes(cur - last_reported_cur)
                 .map_err(map_stop_compress)?;
@@ -259,7 +291,7 @@ pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool
 
             if cur > end_pos_check {
                 handle_last_literals(output, input, literal_start);
-                if track_progress {
+                if CHECK {
                     progress
                         .record_bytes(input.len() - last_reported_cur)
                         .map_err(map_stop_compress)?;
@@ -268,7 +300,7 @@ pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool
                 return Ok(output.pos() - output_start_pos);
             }
 
-            if cur >= next_check_cur {
+            if CHECK && cur >= next_check_cur {
                 progress
                     .record_bytes(cur - last_reported_cur)
                     .map_err(map_stop_compress)?;

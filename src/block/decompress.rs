@@ -96,7 +96,7 @@ pub(crate) fn decompress_internal<const USE_DICT: bool>(
     initial_output_pos: usize,
     ext_dict: &[u8],
 ) -> Result<usize, DecompressError> {
-    decompress_internal_with_progress::<USE_DICT>(
+    decompress_internal_core::<USE_DICT, false>(
         input,
         output,
         initial_output_pos,
@@ -105,22 +105,49 @@ pub(crate) fn decompress_internal<const USE_DICT: bool>(
     )
 }
 
+#[cfg(any(feature = "enough", feature = "frame"))]
 #[inline]
 pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool>(
+    input: &[u8],
+    output: &mut [u8],
+    initial_output_pos: usize,
+    ext_dict: &[u8],
+    progress: &mut Progress<'_>,
+) -> Result<usize, DecompressError> {
+    if progress.is_active() {
+        decompress_internal_core::<USE_DICT, true>(
+            input,
+            output,
+            initial_output_pos,
+            ext_dict,
+            progress,
+        )
+    } else {
+        decompress_internal_core::<USE_DICT, false>(
+            input,
+            output,
+            initial_output_pos,
+            ext_dict,
+            progress,
+        )
+    }
+}
+
+#[inline(never)]
+fn decompress_internal_core<const USE_DICT: bool, const CHECK: bool>(
     mut input: &[u8],
     output: &mut [u8],
     initial_output_pos: usize,
     ext_dict: &[u8],
     progress: &mut Progress<'_>,
 ) -> Result<usize, DecompressError> {
-    let track_progress = progress.is_active();
-    if track_progress {
+    if CHECK {
         progress.check_initial().map_err(map_stop_decompress)?;
     }
     assert!(initial_output_pos <= output.len());
     let mut output_pos = initial_output_pos;
     let mut last_reported_pos = initial_output_pos;
-    let mut next_check_pos = if track_progress {
+    let mut next_check_pos = if CHECK {
         initial_output_pos.saturating_add(CHECK_INTERVAL_BYTES)
     } else {
         usize::MAX
@@ -132,7 +159,7 @@ pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool>(
     }
 
     loop {
-        if output_pos >= next_check_pos {
+        if CHECK && output_pos >= next_check_pos {
             progress
                 .record_bytes(output_pos - last_reported_pos)
                 .map_err(map_stop_decompress)?;
@@ -263,7 +290,7 @@ pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool>(
         output_pos += match_length;
     }
 
-    if track_progress {
+    if CHECK {
         progress
             .record_bytes(output_pos - last_reported_pos)
             .map_err(map_stop_decompress)?;
