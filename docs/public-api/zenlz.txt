@@ -1,0 +1,174 @@
+# zenlz public API — supported surface (default features)
+# (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
+# Encodings: crate-name prefix stripped; auto traits collapse to a
+# count + exceptions; trait impls collapse to one roster line per
+# type (method signatures live at the trait definition); blanket
+# impls omitted; re-export duplicates annotated `[also: path]`.
+# DO NOT EDIT BY HAND — commit regenerated changes with the code.
+#
+# files: zenlz.txt 137 lines (supported surface) | zenlz.features.txt 0 added (features: alloc,frame,std) | zenlz.internal.txt 6 lines (6 hidden + 0 excluded-feature)
+# arch-unique surface: (none — portable on every target)
+
+## summary
+#
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)        10
+#   pub consts/statics                         12
+#   free functions                             27
+#   inherent methods                           26
+#   struct fields                               9
+#   enum variants                              37
+#   trait roster entries (type × trait)        46
+#   auto-trait-complete types                   6
+#   auto-trait exceptions                       4
+#
+# per-module pub lines:
+#   (root)                           16
+#   block                            43
+#   frame                            65
+
+## items (121 lines)
+
+pub mod zenlz
+pub mod block
+#[non_exhaustive] pub enum block::CompressError
+pub block::CompressError::AllocationFailed
+pub block::CompressError::InputTooLarge
+pub block::CompressError::OutputTooSmall
+#[non_exhaustive] pub enum block::DecompressError
+pub block::DecompressError::AllocationFailed
+pub block::DecompressError::ExpectedAnotherByte
+pub block::DecompressError::IntegerOverflow
+pub block::DecompressError::LiteralOutOfBounds
+pub block::DecompressError::OffsetOutOfBounds
+pub block::DecompressError::OffsetZero
+pub block::DecompressError::OutputTooLarge
+pub block::DecompressError::OutputTooLarge::expected: usize
+pub block::DecompressError::OutputTooLarge::max: usize
+pub block::DecompressError::OutputTooSmall
+pub block::DecompressError::OutputTooSmall::actual: usize
+pub block::DecompressError::OutputTooSmall::expected: usize
+pub struct block::CompressTable
+pub fn block::CompressTable::large() -> Self
+pub fn block::CompressTable::small() -> Self
+pub fn block::CompressTable::try_large() -> core::result::Result<Self, block::CompressError>
+pub fn block::CompressTable::try_small() -> core::result::Result<Self, block::CompressError>
+pub const block::MAX_INPUT_SIZE: usize
+pub const fn block::checked_maximum_output_size(usize) -> core::option::Option<usize>
+pub fn block::compress(&[u8]) -> alloc::vec::Vec<u8>
+pub fn block::compress_into(&[u8], &mut [u8]) -> core::result::Result<usize, block::CompressError>
+pub fn block::compress_into_with_dict(&[u8], &mut [u8], &[u8]) -> core::result::Result<usize, block::CompressError>
+pub fn block::compress_into_with_table(&[u8], &mut [u8], &mut block::CompressTable) -> core::result::Result<usize, block::CompressError>
+pub fn block::compress_prepend_size(&[u8]) -> alloc::vec::Vec<u8>
+pub fn block::compress_prepend_size_with_dict(&[u8], &[u8]) -> alloc::vec::Vec<u8>
+pub fn block::compress_with_dict(&[u8], &[u8]) -> alloc::vec::Vec<u8>
+pub fn block::decompress(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub fn block::decompress_into(&[u8], &mut [u8]) -> core::result::Result<usize, block::DecompressError>
+pub fn block::decompress_into_with_dict(&[u8], &mut [u8], &[u8]) -> core::result::Result<usize, block::DecompressError>
+pub fn block::decompress_size_prepended(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub fn block::decompress_size_prepended_with_dict(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub fn block::decompress_size_prepended_with_dict_and_limit(&[u8], &[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub fn block::decompress_size_prepended_with_limit(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub fn block::decompress_with_dict(&[u8], usize, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub const fn block::get_maximum_output_size(usize) -> usize
+pub fn block::try_compress(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
+pub fn block::try_compress_prepend_size(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
+pub fn block::try_compress_prepend_size_with_dict(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
+pub fn block::try_compress_with_dict(&[u8], &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
+pub fn block::uncompressed_size(&[u8]) -> core::result::Result<(usize, &[u8]), block::DecompressError>
+pub mod frame
+pub enum frame::BlockMode
+pub frame::BlockMode::Independent
+pub frame::BlockMode::Linked
+#[non_exhaustive] pub enum frame::BlockSize
+pub frame::BlockSize::Auto = 0
+pub frame::BlockSize::Max1MB = 6
+pub frame::BlockSize::Max256KB = 5
+pub frame::BlockSize::Max4MB = 7
+pub frame::BlockSize::Max64KB = 4
+#[non_exhaustive] pub frame::BlockSize::Max8MB = 8
+pub const fn frame::BlockSize::max_bytes(&self) -> core::option::Option<usize>
+#[non_exhaustive] pub enum frame::Error
+pub frame::Error::AllocationFailed
+pub frame::Error::BlockChecksumError
+pub frame::Error::BlockSizeExceeded
+pub frame::Error::BlockSizeExceeded::block_size: usize
+pub frame::Error::BlockSizeExceeded::max_block_size: usize
+pub frame::Error::BlockTooBig
+pub frame::Error::CompressionError(block::CompressError)
+pub frame::Error::ContentChecksumError
+pub frame::Error::ContentLengthError
+pub frame::Error::ContentLengthError::actual: u64
+pub frame::Error::ContentLengthError::expected: u64
+pub frame::Error::DecompressionError(block::DecompressError)
+pub frame::Error::DictionaryNotSupported
+pub frame::Error::HeaderChecksumError
+pub frame::Error::InvalidBlockInfo
+pub frame::Error::IoError(core::io::error::Error)
+pub frame::Error::OutputTooLarge
+pub frame::Error::OutputTooLarge::max: u64
+pub frame::Error::ReservedBitsSet
+pub frame::Error::SkippableFrame(u32)
+pub frame::Error::UnsupportedBlocksize(u8)
+pub frame::Error::UnsupportedVersion(u8)
+pub frame::Error::WrongMagicNumber
+pub struct frame::AutoFinishEncoder<W: core::io::write::Write>
+pub struct frame::FrameDecoder<R: alloc::io::read::Read>
+pub fn frame::FrameDecoder<R>::frame_info(&self) -> core::option::Option<&frame::FrameInfo>
+pub fn frame::FrameDecoder<R>::get_mut(&mut self) -> &mut R
+pub fn frame::FrameDecoder<R>::get_ref(&self) -> &R
+pub fn frame::FrameDecoder<R>::into_inner(self) -> R
+pub fn frame::FrameDecoder<R>::new(R) -> frame::FrameDecoder<R>
+pub fn frame::FrameDecoder<R>::with_max_block_size(self, frame::BlockSize) -> Self
+pub fn frame::FrameDecoder<R>::with_max_output_size(self, u64) -> Self
+pub struct frame::FrameEncoder<W: core::io::write::Write>
+pub fn frame::FrameEncoder<W>::auto_finish(self) -> frame::AutoFinishEncoder<W>
+pub fn frame::FrameEncoder<W>::finish(self) -> core::result::Result<W, frame::Error>
+pub fn frame::FrameEncoder<W>::frame_info(&self) -> &frame::FrameInfo
+pub fn frame::FrameEncoder<W>::get_mut(&mut self) -> &mut W
+pub fn frame::FrameEncoder<W>::get_ref(&self) -> &W
+pub fn frame::FrameEncoder<W>::into_inner(self) -> W
+pub fn frame::FrameEncoder<W>::new(W) -> Self
+pub fn frame::FrameEncoder<W>::try_finish(&mut self) -> core::result::Result<(), frame::Error>
+pub fn frame::FrameEncoder<W>::with_frame_info(frame::FrameInfo, W) -> Self
+pub struct frame::FrameInfo
+pub const fn frame::FrameInfo::block_checksums(&self) -> bool
+pub const fn frame::FrameInfo::block_mode(&self) -> frame::BlockMode
+pub const fn frame::FrameInfo::block_size(&self) -> frame::BlockSize
+pub const fn frame::FrameInfo::content_checksum(&self) -> bool
+pub const fn frame::FrameInfo::content_size(&self) -> core::option::Option<u64>
+pub const fn frame::FrameInfo::dict_id(&self) -> core::option::Option<u32>
+pub const fn frame::FrameInfo::is_legacy_frame(&self) -> bool
+pub fn frame::FrameInfo::new() -> Self
+pub fn frame::FrameInfo::with_block_checksums(self, bool) -> Self
+pub fn frame::FrameInfo::with_block_mode(self, frame::BlockMode) -> Self
+pub fn frame::FrameInfo::with_block_size(self, frame::BlockSize) -> Self
+pub fn frame::FrameInfo::with_content_checksum(self, bool) -> Self
+pub fn frame::FrameInfo::with_content_size(self, core::option::Option<u64>) -> Self
+pub const frame::DEFAULT_MAX_FRAME_DECOMPRESS_SIZE: usize
+pub fn frame::compress_frame_with_info(&[u8], frame::FrameInfo) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn compress_frame(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error> [also: frame]
+pub fn decompress_frame(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error> [also: frame]
+pub fn decompress_frame_with_limit(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error> [also: frame]
+
+## trait impls (11 types)
+
+block::CompressError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+block::CompressTable: Debug, Default
+block::DecompressError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+core::io::error::Error: From<frame::Error>
+frame::AutoFinishEncoder<W>: Debug, Drop, Write
+frame::BlockMode: Clone, Copy, Debug, Default, Eq, PartialEq
+frame::BlockSize: Clone, Copy, Debug, Default, Eq, PartialEq
+frame::Error: Debug, Display, Error, From<core::io::error::Error>
+frame::FrameDecoder<R>: BufRead, Debug, Read
+frame::FrameEncoder<W>: Debug, Write
+frame::FrameInfo: Clone, Debug, Default, Eq, PartialEq
+
+## auto traits
+
+6 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+frame::AutoFinishEncoder<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+frame::Error: !RefUnwindSafe !UnwindSafe
+frame::FrameDecoder<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+frame::FrameEncoder<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

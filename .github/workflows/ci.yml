@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    tags: ['v*', '*-v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    if: github.repository_owner == 'imazen'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+          - windows-11-arm
+          - ubuntu-24.04-arm
+    steps:
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --lib --tests
+      - run: cargo test --doc
+      - run: cargo test --no-default-features --lib --test no_alloc
+
+  test-features:
+    name: Test (no_std, features, wasm32)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Test feature combinations
+        run: |
+          cargo test --no-default-features --lib --test no_alloc
+          cargo test --no-default-features --features alloc --lib
+          cargo test --no-default-features --features std --lib
+          cargo test --all-features --lib --tests
+      - name: Check benches compile
+        run: cargo test --no-run --benches --all-features
+      - name: Check wasm32-unknown-unknown
+        run: |
+          cargo check --target wasm32-unknown-unknown --no-default-features
+          cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
+          RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
+
+  test-i686:
+    name: Test (i686-unknown-linux-gnu)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-unknown-linux-gnu
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+      - uses: Swatinem/rust-cache@v2
+      - name: Test lib on 32-bit i686
+        run: cross test --target i686-unknown-linux-gnu --lib --all-features
+
+  clippy:
+    name: Clippy
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --no-default-features --lib --test no_alloc -- -D warnings
+      - run: cargo clippy --no-default-features --features alloc --lib -- -D warnings
+
+  fmt:
+    name: Format
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --check
+
+  docs:
+    name: Rustdoc
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-default-features --no-deps
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+
+  package:
+    name: Package
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo package
+
+  msrv:
+    name: MSRV (1.85)
+    if: github.repository_owner == 'imazen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.85.0"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --lib
+      - run: cargo check --lib --all-features
+      - run: cargo check --lib --no-default-features
+      - run: cargo check --lib --no-default-features --features alloc

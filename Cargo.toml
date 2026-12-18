@@ -1,0 +1,81 @@
+[package]
+name = "zenlz"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+authors = [
+    "Lilith River <lilith@imazen.io>",
+    "Pascal Seitz <pascal.seitz@gmail.com>",
+    "Arthur Silva <arthurprs@gmail.com>",
+    "ticki <Ticki@users.noreply.github.com>",
+]
+description = "Unconditionally safe (#![forbid(unsafe_code)]), zero-dependency pure Rust LZ4 block and frame compression and decompression"
+license = "MIT"
+homepage = "https://github.com/imazen/zenlz"
+repository = "https://github.com/imazen/zenlz"
+readme = "README.crates.md"
+keywords = ["lz4", "compression", "decompression", "no-std", "safe"]
+categories = ["compression", "no-std"]
+exclude = [
+    "/tests/**",
+    "/benches/**",
+    "/examples/**",
+    "/fuzz/**",
+    "/docs/**",
+    "/apidoc/**",
+    "/benchmarks/**",
+    "/scripts/**",
+    "/assets/**",
+    "/.github/**",
+    "/.claude/**",
+    "/.agents/**",
+    "/.zenbench/**",
+    "/copter-report/**",
+    "/justfile",
+    "/codecov.yml",
+    "/Cross.toml",
+    "/Dockerfile*",
+    "/perf.data*",
+    "/AGENTS.md",
+    "/CLAUDE.md",
+    "/CONTEXT-HANDOFF.md",
+    "/FEEDBACK.md",
+    "/SECURITY.md",
+    "/CONTRIBUTING.md",
+    "/*.log",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["std", "frame"]
+## Support for the LZ4 frame format (`FrameEncoder`, `FrameDecoder`, one-shot frame APIs).
+## Implies `std`.
+frame = ["std"]
+## Standard library support (`std::io`, `std::error::Error`). Implies `alloc`.
+std = ["alloc"]
+## Allocating block APIs (`compress`, `decompress`, etc. returning `Vec<u8>`).
+alloc = []
+
+[dependencies]
+
+[dev-dependencies]
+lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "frame", "safe-encode", "safe-decode", "checked-decode"] }
+proptest = "1.12.0"
+twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash32"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+lzzzz = "2.0.0"
+zenbench = "0.1.12"
+
+[profile.bench]
+codegen-units = 1
+lto = true
+opt-level = 3
+
+[[bench]]
+name = "throughput"
+harness = false
+required-features = ["frame"]

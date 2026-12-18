@@ -1,0 +1,97 @@
+//! Unconditionally safe (`#![forbid(unsafe_code)]`), zero-dependency pure Rust
+//! implementation of LZ4 block and frame compression and decompression.
+//!
+//! Forked from Pascal Seitz's [`lz4_flex`](https://github.com/PSeitz/lz4_flex)
+//! (`main` `e2e2e51`) for Imazen's production supply chain, with all `unsafe`
+//! code and external production dependencies removed, fallible allocations,
+//! decompression limits, and hardened frame parsing.
+//!
+//! # Overview
+//!
+//! This crate supports both standard LZ4 formats:
+//!
+//! - **LZ4 Frame format** (`frame` module, enabled by default): streaming
+//!   `frame::FrameEncoder` (`std::io::Write`) and `frame::FrameDecoder`
+//!   (`std::io::Read` / `BufRead`), plus one-shot `compress_frame`,
+//!   `decompress_frame`, and `decompress_frame_with_limit`. Prefer the
+//!   frame format unless you specifically need raw blocks: frames carry magic
+//!   bytes, block sizes, and optional xxHash32 integrity checksums.
+//! - **LZ4 Block format** ([`block`], works in `no_std`, even without `alloc`):
+//!   raw blocks ([`block::compress_into`], [`block::decompress_into`]),
+//!   size-prepended blocks, external dictionaries, and reusable
+//!   [`block::CompressTable`]s.
+//!
+//! # Example: one-shot frame roundtrip
+//!
+//! ```
+//! # #[cfg(feature = "frame")] {
+//! let input = b"Hello, zenlz! Hello, zenlz! Hello, zenlz!";
+//! let compressed = zenlz::compress_frame(input).unwrap();
+//! let decompressed = zenlz::decompress_frame(&compressed).unwrap();
+//! assert_eq!(decompressed, input);
+//! # }
+//! ```
+//!
+//! # Example: streaming frame format
+//!
+//! ```no_run
+//! # #[cfg(feature = "frame")] {
+//! use std::io;
+//! let stdin = io::stdin();
+//! let stdout = io::stdout();
+//! let mut rdr = stdin.lock();
+//! let mut wtr = zenlz::frame::FrameEncoder::new(stdout.lock());
+//! io::copy(&mut rdr, &mut wtr).expect("I/O operation failed");
+//! wtr.finish().unwrap();
+//! # }
+//! ```
+//!
+//! # Example: bounded block format roundtrip
+//!
+//! ```
+//! # #[cfg(feature = "alloc")] {
+//! use zenlz::block::{compress_prepend_size, decompress_size_prepended_with_limit};
+//! let input: &[u8] = b"Hello people, what's up?";
+//! let compressed = compress_prepend_size(input);
+//! let uncompressed = decompress_size_prepended_with_limit(&compressed, 1024).unwrap();
+//! assert_eq!(input, uncompressed);
+//! # }
+//! ```
+//!
+//! # Feature Flags
+//!
+//! - `frame` *(default, implies `std`)*: LZ4 frame format with internal
+//!   pure-safe xxHash32 checksums (zero external dependencies).
+//! - `std` *(default, implies `alloc`)*: `std::io` and `std::error::Error`
+//!   integration.
+//! - `alloc` *(implied by `std`)*: allocating convenience APIs returning `Vec<u8>`.
+//!
+//! With `default-features = false`, `zenlz` is `no_std` and heapless, providing
+//! the `_into` block APIs and [`block::CompressTable`].
+
+#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "std"), no_std)]
+#![deny(missing_docs)]
+#![deny(rustdoc::broken_intra_doc_links)]
+#![deny(rustdoc::bare_urls)]
+#![warn(unreachable_pub)]
+#![warn(missing_debug_implementations)]
+#![warn(future_incompatible)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
+pub mod block;
+#[cfg(feature = "frame")]
+#[cfg_attr(docsrs, doc(cfg(feature = "frame")))]
+pub mod frame;
+
+mod fastcpy;
+mod sink;
+#[cfg(feature = "frame")]
+mod xxhash32;
+
+#[cfg(feature = "frame")]
+#[cfg_attr(docsrs, doc(cfg(feature = "frame")))]
+pub use frame::{compress_frame, decompress_frame, decompress_frame_with_limit};

@@ -1,0 +1,32 @@
+# Canonical Codecov configuration for Imazen Rust repositories.
+# PR comments are disabled (zero noise on pull requests).
+
+codecov:
+  require_ci_to_pass: true
+  notify:
+    wait_for_ci: true
+
+comment: false
+
+coverage:
+  precision: 2
+  round: down
+  range: "60...95"
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 2%
+        informational: true
+    patch:
+      default:
+        target: auto
+        threshold: 5%
+        informational: true
+
+ignore:
+  - "apidoc/**"
+  - "benches/**"
+  - "examples/**"
+  - "fuzz/**"
+  - "tests/**"

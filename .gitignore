@@ -1,0 +1,11 @@
+/target
+/apidoc/target
+Cargo.lock
+.workongoing
+.zenbench/
+copter-report/
+perf.data
+perf.data.old
+flamegraph.svg
+*.profraw
+lcov.info
