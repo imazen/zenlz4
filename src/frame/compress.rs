@@ -51,7 +51,7 @@ impl<W: io::Write> FrameEncoder<W> {
         } else {
             max_block_size
         };
-        let dst_size = crate::block::compress::get_maximum_output_size(max_block_size);
+        let dst_size = crate::block::compress::max_compressed_size(max_block_size);
 
         if self.src.capacity() < src_size {
             self.src
@@ -76,8 +76,8 @@ impl<W: io::Write> FrameEncoder<W> {
         }
     }
 
-    /// Creates a new `FrameEncoder` with the given [`FrameInfo`].
-    pub fn with_frame_info(frame_info: FrameInfo, wtr: W) -> Self {
+    /// Creates a new `FrameEncoder` wrapping `wtr` with the given [`FrameInfo`].
+    pub fn with_info(wtr: W, frame_info: FrameInfo) -> Self {
         FrameEncoder {
             src: Vec::new(),
             w: wtr,
@@ -96,9 +96,11 @@ impl<W: io::Write> FrameEncoder<W> {
         }
     }
 
-    /// Creates a new `FrameEncoder` with default [`FrameInfo`] settings.
+    /// Creates a new `FrameEncoder` wrapping `wtr` with default [`FrameInfo`]
+    /// settings (content checksum enabled, independent blocks, automatic block
+    /// sizing).
     pub fn new(wtr: W) -> Self {
-        Self::with_frame_info(FrameInfo::default(), wtr)
+        Self::with_info(wtr, FrameInfo::default())
     }
 
     /// Returns the [`FrameInfo`] configured for this encoder.
@@ -205,7 +207,7 @@ impl<W: io::Write> FrameEncoder<W> {
 
         let input = &self.src[..self.src_end];
         let src = &input[self.src_start..];
-        let dst_required_size = crate::block::compress::get_maximum_output_size(src.len());
+        let dst_required_size = crate::block::compress::max_compressed_size(src.len());
 
         let mut sink = try_vec_sink_for_compression(&mut self.dst, 0, 0, dst_required_size)
             .map_err(|_| io::Error::from(Error::AllocationFailed))?;

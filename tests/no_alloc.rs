@@ -3,16 +3,17 @@
 #![forbid(unsafe_code)]
 #![cfg(not(feature = "alloc"))]
 
-use zenlz::block::{
+use zenlz4::block::{
     CompressTable, compress_into, compress_into_with_dict, compress_into_with_table,
-    decompress_into, decompress_into_with_dict, get_maximum_output_size, uncompressed_size,
+    decompress_into, decompress_into_with_dict, decompress_size_prepended_into,
+    max_compressed_size, split_uncompressed_size,
 };
 
 #[test]
 fn heapless_block_roundtrip() {
     let input = b"Hello people, what's up? Hello people, what's up? Hello!";
     let mut compressed = [0u8; 256];
-    assert!(get_maximum_output_size(input.len()) <= compressed.len());
+    assert!(max_compressed_size(input.len()) <= compressed.len());
 
     // Stack-allocated hash table via compress_into
     let len = compress_into(input, &mut compressed).unwrap();
@@ -32,18 +33,22 @@ fn heapless_block_roundtrip() {
     let dlen3 = decompress_into(&compressed[..len3], &mut decompressed).unwrap();
     assert_eq!(&decompressed[..dlen3], input);
 
-    // Dictionary roundtrip without alloc
+    // Dictionary roundtrip without alloc (separate buffer so `compressed` stays intact)
     let dict = b"Hello people, what's up? ";
-    let dcomp_len = compress_into_with_dict(input, &mut compressed, dict).unwrap();
+    let mut dict_compressed = [0u8; 256];
+    let dcomp_len = compress_into_with_dict(input, &mut dict_compressed, dict).unwrap();
     let ddec_len =
-        decompress_into_with_dict(&compressed[..dcomp_len], &mut decompressed, dict).unwrap();
+        decompress_into_with_dict(&dict_compressed[..dcomp_len], &mut decompressed, dict).unwrap();
     assert_eq!(&decompressed[..ddec_len], input);
 
-    // Size-prefix parser without alloc
+    // Size-prefix parser and one-shot heapless size-prepended decode
     let mut prefixed = [0u8; 260];
     prefixed[..4].copy_from_slice(&(input.len() as u32).to_le_bytes());
     prefixed[4..4 + len].copy_from_slice(&compressed[..len]);
-    let (size, rest) = uncompressed_size(&prefixed[..4 + len]).unwrap();
+    let (size, rest) = split_uncompressed_size(&prefixed[..4 + len]).unwrap();
     assert_eq!(size, input.len());
     assert_eq!(rest, &compressed[..len]);
+
+    let dlen4 = decompress_size_prepended_into(&prefixed[..4 + len], &mut decompressed).unwrap();
+    assert_eq!(&decompressed[..dlen4], input);
 }

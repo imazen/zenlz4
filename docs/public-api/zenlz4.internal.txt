@@ -1,4 +1,4 @@
-# zenlz public API — doc(hidden) items and excluded-feature surface
+# zenlz4 public API — doc(hidden) items and excluded-feature surface
 # excluded features: (none)
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
@@ -9,15 +9,16 @@
 
 ## summary
 #
-#   inherent methods                            2
+#   inherent methods                            3
 #   trait roster entries (type × trait)         4
 #
 # per-module pub lines:
-#   block                             1
+#   block                             2
 #   frame                             1
 
-## items (2 lines)
+## items (3 lines)
 
+pub fn block::CompressError::assert_fields_are_eq(&self)
 pub fn block::DecompressError::assert_fields_are_eq(&self)
 pub fn frame::FrameInfo::assert_fields_are_eq(&self)
 

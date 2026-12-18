@@ -320,6 +320,26 @@ pub fn decompress_into_with_dict(
     decompress_internal::<true>(input, output, 0, ext_dict)
 }
 
+/// Decompresses size-prepended LZ4 block data into `output` (no heap allocation).
+///
+/// The first 4 bytes of `input` must be the uncompressed size encoded as a
+/// little-endian `u32`. Rejects inputs whose declared size exceeds
+/// `output.len()` with [`DecompressError::OutputTooSmall`] before decoding.
+#[inline]
+pub fn decompress_size_prepended_into(
+    input: &[u8],
+    output: &mut [u8],
+) -> Result<usize, DecompressError> {
+    let (declared_size, block) = super::split_uncompressed_size(input)?;
+    if declared_size > output.len() {
+        return Err(DecompressError::OutputTooSmall {
+            expected: declared_size,
+            actual: output.len(),
+        });
+    }
+    decompress_internal::<false>(block, &mut output[..declared_size], 0, b"")
+}
+
 /// Decompresses all bytes of `input` into a new `Vec<u8>`.
 ///
 /// The first 4 bytes of `input` must be the uncompressed size encoded as a
@@ -331,7 +351,7 @@ pub fn decompress_into_with_dict(
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn decompress_size_prepended(input: &[u8]) -> Result<Vec<u8>, DecompressError> {
-    let (uncompressed_size, input) = super::uncompressed_size(input)?;
+    let (uncompressed_size, input) = super::split_uncompressed_size(input)?;
     decompress(input, uncompressed_size)
 }
 
@@ -345,7 +365,7 @@ pub fn decompress_size_prepended_with_limit(
     input: &[u8],
     max_output_size: usize,
 ) -> Result<Vec<u8>, DecompressError> {
-    let (uncompressed_size, input) = super::uncompressed_size(input)?;
+    let (uncompressed_size, input) = super::split_uncompressed_size(input)?;
     if uncompressed_size > max_output_size {
         return Err(DecompressError::OutputTooLarge {
             expected: uncompressed_size,
@@ -357,10 +377,12 @@ pub fn decompress_size_prepended_with_limit(
 
 /// Decompresses all bytes of `input` into a new `Vec<u8>`.
 ///
-/// `max_uncompressed_size` must be at least as large as the uncompressed data;
-/// otherwise [`DecompressError::OutputTooSmall`] is returned. Uses fallible
-/// allocation and caps initial buffer sizing to the maximum mathematically
-/// possible LZ4 expansion of `input`.
+/// `max_uncompressed_size` is the upper bound for the output buffer (it must be
+/// at least as large as the uncompressed data; otherwise
+/// [`DecompressError::OutputTooSmall`] is returned, and the returned `Vec` is
+/// truncated to the exact decompressed length). Uses fallible allocation and
+/// caps initial allocation to the maximum mathematically possible LZ4 expansion
+/// of `input`.
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
@@ -376,7 +398,7 @@ pub fn decompress(input: &[u8], max_uncompressed_size: usize) -> Result<Vec<u8>,
 /// a new `Vec<u8>`.
 ///
 /// For untrusted input, prefer
-/// [`decompress_size_prepended_with_dict_and_limit`].
+/// [`decompress_size_prepended_with_limit_and_dict`].
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
@@ -384,7 +406,7 @@ pub fn decompress_size_prepended_with_dict(
     input: &[u8],
     ext_dict: &[u8],
 ) -> Result<Vec<u8>, DecompressError> {
-    let (uncompressed_size, input) = super::uncompressed_size(input)?;
+    let (uncompressed_size, input) = super::split_uncompressed_size(input)?;
     decompress_with_dict(input, uncompressed_size, ext_dict)
 }
 
@@ -394,12 +416,12 @@ pub fn decompress_size_prepended_with_dict(
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
-pub fn decompress_size_prepended_with_dict_and_limit(
+pub fn decompress_size_prepended_with_limit_and_dict(
     input: &[u8],
-    ext_dict: &[u8],
     max_output_size: usize,
+    ext_dict: &[u8],
 ) -> Result<Vec<u8>, DecompressError> {
-    let (uncompressed_size, input) = super::uncompressed_size(input)?;
+    let (uncompressed_size, input) = super::split_uncompressed_size(input)?;
     if uncompressed_size > max_output_size {
         return Err(DecompressError::OutputTooLarge {
             expected: uncompressed_size,

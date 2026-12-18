@@ -6,8 +6,8 @@
 //!
 //! ```
 //! let input = b"Hello, LZ4 frame format! Hello, LZ4 frame format!";
-//! let compressed = zenlz::frame::compress_frame(input).unwrap();
-//! let decompressed = zenlz::frame::decompress_frame_with_limit(&compressed, 1024).unwrap();
+//! let compressed = zenlz4::frame::compress(input).unwrap();
+//! let decompressed = zenlz4::frame::decompress_with_limit(&compressed, 1024).unwrap();
 //! assert_eq!(decompressed, input);
 //! ```
 //!
@@ -18,7 +18,7 @@
 //! let stdin = io::stdin();
 //! let stdout = io::stdout();
 //! let mut rdr = stdin.lock();
-//! let mut wtr = zenlz::frame::FrameEncoder::new(stdout.lock());
+//! let mut wtr = zenlz4::frame::FrameEncoder::new(stdout.lock());
 //! io::copy(&mut rdr, &mut wtr).expect("I/O operation failed");
 //! wtr.finish().unwrap();
 //! ```
@@ -36,10 +36,10 @@ pub use compress::{AutoFinishEncoder, FrameEncoder};
 pub use decompress::FrameDecoder;
 pub use header::{BlockMode, BlockSize, FrameInfo};
 
-/// Default maximum decompressed output size enforced by [`decompress_frame`]
+/// Default maximum decompressed output size enforced by [`decompress`]
 /// (1 GiB) to guard against decompression bombs on untrusted input.
 ///
-/// Use [`decompress_frame_with_limit`] to specify a custom limit.
+/// Use [`decompress_with_limit`] to specify a custom limit.
 pub const DEFAULT_MAX_FRAME_DECOMPRESS_SIZE: usize = 1024 * 1024 * 1024;
 
 /// Errors that can occur during LZ4 frame compression or decompression.
@@ -53,7 +53,7 @@ pub enum Error {
     /// Underlying I/O error.
     IoError(io::Error),
     /// Unsupported block size code in frame descriptor.
-    UnsupportedBlocksize(u8),
+    UnsupportedBlockSize(u8),
     /// Unsupported frame format version bits.
     UnsupportedVersion(u8),
     /// Input does not begin with a valid LZ4 frame magic number.
@@ -112,7 +112,7 @@ impl From<Error> for io::Error {
             | Error::OutputTooLarge { .. }
             | Error::BlockSizeExceeded { .. } => io::Error::other(e),
             Error::WrongMagicNumber
-            | Error::UnsupportedBlocksize(..)
+            | Error::UnsupportedBlockSize(..)
             | Error::UnsupportedVersion(..)
             | Error::ReservedBitsSet
             | Error::InvalidBlockInfo
@@ -144,7 +144,7 @@ impl fmt::Display for Error {
             Self::CompressionError(e) => write!(f, "LZ4 block compression error: {e}"),
             Self::DecompressionError(e) => write!(f, "LZ4 block decompression error: {e}"),
             Self::IoError(e) => write!(f, "LZ4 frame I/O error: {e}"),
-            Self::UnsupportedBlocksize(code) => {
+            Self::UnsupportedBlockSize(code) => {
                 write!(f, "unsupported LZ4 frame block size code: {code}")
             }
             Self::UnsupportedVersion(ver) => write!(f, "unsupported LZ4 frame version: {ver:#x}"),
@@ -196,14 +196,14 @@ impl std::error::Error for Error {
 
 /// Compresses `input` into a single standard LZ4 frame with content size and
 /// xxHash32 content checksum enabled.
-pub fn compress_frame(input: &[u8]) -> Result<Vec<u8>, Error> {
+pub fn compress(input: &[u8]) -> Result<Vec<u8>, Error> {
     let info = FrameInfo::new().with_content_size(Some(input.len() as u64));
-    compress_frame_with_info(input, info)
+    compress_with_info(input, info)
 }
 
 /// Compresses `input` into an LZ4 frame using the given [`FrameInfo`].
-pub fn compress_frame_with_info(input: &[u8], frame_info: FrameInfo) -> Result<Vec<u8>, Error> {
-    let mut encoder = FrameEncoder::with_frame_info(frame_info, Vec::new());
+pub fn compress_with_info(input: &[u8], frame_info: FrameInfo) -> Result<Vec<u8>, Error> {
+    let mut encoder = FrameEncoder::with_info(Vec::new(), frame_info);
     encoder.write_all(input).map_err(Error::from)?;
     encoder.finish()
 }
@@ -212,14 +212,14 @@ pub fn compress_frame_with_info(input: &[u8], frame_info: FrameInfo) -> Result<V
 /// `Vec<u8>`, enforcing [`DEFAULT_MAX_FRAME_DECOMPRESS_SIZE`] (1 GiB).
 ///
 /// For stricter per-request memory limits on untrusted input, use
-/// [`decompress_frame_with_limit`].
-pub fn decompress_frame(input: &[u8]) -> Result<Vec<u8>, Error> {
-    decompress_frame_with_limit(input, DEFAULT_MAX_FRAME_DECOMPRESS_SIZE)
+/// [`decompress_with_limit`].
+pub fn decompress(input: &[u8]) -> Result<Vec<u8>, Error> {
+    decompress_with_limit(input, DEFAULT_MAX_FRAME_DECOMPRESS_SIZE)
 }
 
 /// Decompresses one or more concatenated LZ4 frames from `input` into a
 /// `Vec<u8>`, rejecting any output exceeding `max_output_size` bytes.
-pub fn decompress_frame_with_limit(input: &[u8], max_output_size: usize) -> Result<Vec<u8>, Error> {
+pub fn decompress_with_limit(input: &[u8], max_output_size: usize) -> Result<Vec<u8>, Error> {
     let mut decoder = FrameDecoder::new(input).with_max_output_size(max_output_size as u64);
     let mut out = Vec::new();
     loop {

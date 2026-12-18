@@ -34,22 +34,22 @@ pub(crate) const BLOCK_INFO_SIZE: usize = 4;
 pub enum BlockSize {
     /// Automatically choose a block size based on the first write call.
     #[default]
-    Auto = 0,
+    Auto,
     /// 64 KiB maximum block size.
-    Max64KB = 4,
+    Max64KB,
     /// 256 KiB maximum block size.
-    Max256KB = 5,
+    Max256KB,
     /// 1 MiB maximum block size.
-    Max1MB = 6,
+    Max1MB,
     /// 4 MiB maximum block size.
-    Max4MB = 7,
+    Max4MB,
     /// 8 MiB block size used only by the LZ4 legacy frame format.
     ///
     /// Cannot be constructed outside this crate because standard LZ4 frames
     /// have no descriptor encoding for 8 MiB blocks; returned by
     /// [`FrameInfo::block_size`] when decoding a legacy frame.
     #[non_exhaustive]
-    Max8MB = 8,
+    Max8MB,
 }
 
 impl BlockSize {
@@ -246,8 +246,8 @@ impl FrameInfo {
             BlockSize::Max256KB => 5u8,
             BlockSize::Max1MB => 6u8,
             BlockSize::Max4MB => 7u8,
-            BlockSize::Auto => return Err(Error::UnsupportedBlocksize(0)),
-            BlockSize::Max8MB => return Err(Error::UnsupportedBlocksize(8)),
+            BlockSize::Auto => return Err(Error::UnsupportedBlockSize(0)),
+            BlockSize::Max8MB => return Err(Error::UnsupportedBlockSize(8)),
         };
 
         let write_size = self.write_size();
@@ -342,7 +342,7 @@ impl FrameInfo {
         let block_checksums = flg_byte & FLG_BLOCK_CHECKSUMS != 0;
 
         let block_size = match (bd_byte & BD_BLOCK_SIZE_MASK) >> BD_BLOCK_SIZE_MASK_RSHIFT {
-            i @ 0..=3 => return Err(Error::UnsupportedBlocksize(i)),
+            i @ 0..=3 => return Err(Error::UnsupportedBlockSize(i)),
             4 => BlockSize::Max64KB,
             5 => BlockSize::Max256KB,
             6 => BlockSize::Max1MB,
@@ -440,7 +440,7 @@ mod tests {
         let mut buf = [0u8; MAX_FRAME_INFO_SIZE];
         assert!(matches!(
             frame_info.write(&mut buf),
-            Err(Error::UnsupportedBlocksize(8))
+            Err(Error::UnsupportedBlockSize(8))
         ));
     }
 }

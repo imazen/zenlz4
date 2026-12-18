@@ -1,65 +1,76 @@
 <!-- GENERATED FROM README.md by zenutils gen-readme-crates.sh — DO NOT EDIT. -->
 
-# zenlz
+# <img src="https://raw.githubusercontent.com/imazen/zenlz4/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> zenlz4
 
 
-Unconditionally safe (`#![forbid(unsafe_code)]`), zero-dependency pure Rust LZ4 block and frame compression and decompression.
+<a href="#license--support">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://www.imazen.io/badges/zenlz4-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://www.imazen.io/badges/zenlz4-light.svg">
+    <img alt="Imazen-Supported zenlz4 spec plate" src="https://www.imazen.io/badges/zenlz4.svg">
+  </picture>
+</a>
+
+An unconditionally safe (`#![forbid(unsafe_code)]`), zero-dependency pure Rust LZ4 block and frame compressor and decompressor — built for untrusted inputs, `no_std`, and compact WebAssembly.
 
 `no_std` (heapless) · `#![forbid(unsafe_code)]` · 0 production dependencies · MSRV 1.85 · MIT
+
+- **Zero `unsafe`, zero production deps:** `#![forbid(unsafe_code)]` cannot be lifted by any Cargo feature, and LZ4 frame checksums use an internal pure-safe `xxhash32` rather than pulling in external crates with `unsafe` (`cargo tree -e normal` contains only `zenlz4`).
+- **Hardened for untrusted inputs:** Fallible allocations (`try_reserve_exact`), a 1 GiB default cap on `decompress_frame` (`decompress_frame_with_limit` / `FrameDecoder::with_max_output_size` / `with_max_block_size`), a mathematical `255×` expansion cap on initial block decode allocation, and strict rejection of truncated standard frames.
+- **Fast & compact:** Full LZ4 block, dictionary, standard frame, and legacy frame interoperability verified bidirectionally against C `liblz4` (`lzzzz`) and `lz4_flex`; heapless block decoder links to **1.9 KiB** (`980 B` gzipped) on `wasm32` and **2.6 KiB** (`1.38 KiB` gzipped) on `wasm32 +simd128`.
+
+Forked from Pascal Seitz's excellent [`lz4_flex`](https://github.com/PSeitz/lz4_flex) (`main` `e2e2e51`, post-`0.14.2` including the safe block decoder optimization from PR #265), with gratitude to Pascal Seitz, Arthur Silva, ticki, and the `lz4_flex` contributors.
 
 ## Quick start
 
 ```toml
 [dependencies]
-zenlz = "0.1.0"
+zenlz4 = "0.1.0"
 ```
 
-One-shot LZ4 frame roundtrip (content size and xxHash32 checksum enabled by default):
+One-shot LZ4 frame roundtrip (content size and xxHash32 content checksum enabled by default):
 
 ```rust
-let input = b"Hello, zenlz! Hello, zenlz! Hello, zenlz!";
-let compressed = zenlz::compress_frame(input)?;
-let decompressed = zenlz::decompress_frame(&compressed)?;
+let input = b"Hello, zenlz4! Hello, zenlz4! Hello, zenlz4!";
+let compressed = zenlz4::compress_frame(input)?;
+let decompressed = zenlz4::decompress_frame(&compressed)?;
 assert_eq!(decompressed, input);
-# Ok::<(), zenlz::frame::Error>(())
+# Ok::<(), zenlz4::frame::Error>(())
 ```
 
-Bounded block format (works in `no_std + alloc`; `_into` variants work heapless with `default-features = false`):
+Bounded size-prepended block format (works in `no_std + alloc`; `_into` variants work heapless with `default-features = false`):
 
 ```rust
-use zenlz::block::{compress_prepend_size, decompress_size_prepended_with_limit};
+use zenlz4::block::{compress_prepend_size, decompress_size_prepended_with_limit};
 
 let input = b"Hello people, what's up?";
 let compressed = compress_prepend_size(input);
 let uncompressed = decompress_size_prepended_with_limit(&compressed, 1024)?;
 assert_eq!(uncompressed, input);
-# Ok::<(), zenlz::block::DecompressError>(())
+# Ok::<(), zenlz4::block::DecompressError>(())
+```
+
+Reusable hash table for compressing many payloads without reallocating:
+
+```rust
+use zenlz4::block::{CompressTable, decompress};
+
+let mut table = CompressTable::try_small()?;
+let payload = b"repeated repeated repeated payload";
+let compressed = table.try_compress(payload)?;
+assert_eq!(decompress(&compressed, payload.len())?, payload);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 ## Status
 
-**Preview** — fork prepared for Imazen's production supply chain; not yet published on crates.io. See [CHANGELOG.md](https://github.com/imazen/zenlz/blob/main/CHANGELOG.md).
+**Preview** — initial fork prepared for Imazen's production supply chain; not yet published on crates.io. See [CHANGELOG.md](https://github.com/imazen/zenlz4/blob/main/CHANGELOG.md).
 
 ### Not supported
 
-- **LZ4 frame dictionary IDs** (`FLG.DictID`): frames referencing an external dictionary ID return `frame::Error::DictionaryNotSupported`. Raw block dictionaries (`block::compress_with_dict` / `decompress_with_dict`) are supported.
-- **LZ4-HC (high-compression) encoding**: `zenlz` implements standard fast LZ4 encoding; it decodes LZ4-HC blocks and frames produced by `liblz4` seamlessly.
-- **`no_std` frame streaming**: the `frame` module implements `std::io::{Read, BufRead, Write}` and requires `std`. The `block` module supports `no_std` both with and without `alloc`.
-
-## Origin and design goals
-
-`zenlz` is forked from Pascal Seitz's excellent [`lz4_flex`](https://github.com/PSeitz/lz4_flex) (`main` `e2e2e51`, post-`0.14.2` including the safe block decoder optimization from PR #265), with full credit to Pascal Seitz, Arthur Silva, ticki, and the `lz4_flex` contributors.
-
-We maintain `zenlz` for Imazen's image-proxy and codec supply chain because our production requirements call for:
-
-- **Unconditional `#![forbid(unsafe_code)]`**: no Cargo feature flag can re-enable `unsafe` in the crate or in any production dependency.
-- **Zero production dependencies**: LZ4 frame checksums use an internal pure-safe `xxhash32` implementation rather than pulling in an external hashing crate with `unsafe` blocks, giving zero transitive `unsafe` and sub-second cold builds.
-- **Untrusted-input hardening**:
-  - Fallible allocations (`try_reserve_exact`) across block and frame APIs so OOM returns an error instead of aborting.
-  - Block decompression caps initial allocation to the mathematical LZ4 expansion bound (`255 × compressed_len`) so forged 4-byte size headers on tiny inputs cannot trigger gigabyte allocations.
-  - Explicit limits via `block::decompress_size_prepended_with_limit`, `decompress_frame_with_limit` (1 GiB default in `decompress_frame`), `FrameDecoder::with_max_output_size`, and `FrameDecoder::with_max_block_size`.
-  - Strict frame truncation checks (standard frames truncated before `EndMark` return `UnexpectedEof` instead of silent EOF), multi-byte UTF-8 across block boundaries in `read_to_string`, and exact `LZ4_compressBound` compatibility (`n + n / 255 + 16`).
-- **Full LZ4 interoperability**: continuously verified in both directions against C `liblz4` (`lzzzz`) and `lz4_flex` across block, dictionary, standard frame (all block sizes, independent/linked modes, block & content checksums, concatenated frames), and legacy frame formats.
+- **LZ4 frame dictionary IDs** (`FLG.DictID`): frames declaring an external dictionary ID return `frame::Error::DictionaryNotSupported`. Raw block dictionaries (`block::compress_with_dict` / `decompress_with_dict`) are supported.
+- **LZ4-HC (high-compression) encoding:** `zenlz4` implements standard fast LZ4 encoding; it decodes LZ4-HC blocks and frames produced by `liblz4` seamlessly.
+- **`no_std` frame streaming:** the `frame` module implements `std::io::{Read, BufRead, Write}` and requires `std`. The `block` module supports `no_std` both with and without `alloc`.
 
 ## Feature flags
 
@@ -67,44 +78,47 @@ We maintain `zenlz` for Imazen's image-proxy and codec supply chain because our 
 |---|---:|---|---|
 | `frame` | yes | `std` | LZ4 frame format (`FrameEncoder`, `FrameDecoder`, one-shot frame helpers) |
 | `std` | yes | `alloc` | Standard library support (`std::io`, `std::error::Error`) |
-| `alloc` | yes | — | Allocating block APIs (`compress`, `decompress`, `try_compress*`) |
+| `alloc` | yes | — | Allocating block APIs (`compress`, `try_compress`, `decompress`, `CompressTable::try_compress`) |
 
-For heapless `no_std` (e.g. embedded or minimal WebAssembly), set `default-features = false` and use `block::compress_into`, `block::compress_into_with_table`, and `block::decompress_into`.
+For heapless `no_std` (embedded or minimal WebAssembly), set `default-features = false` and use `block::compress_into`, `block::compress_into_with_table`, `block::decompress_into`, and `block::decompress_size_prepended_into`.
 
-### Production Supply Chain
 
-`zenlz` has **zero** production (`[dependencies]`) crates across all feature combinations (`cargo tree -e normal` contains only `zenlz`). All third-party crates (`lzzzz`, `lz4_flex`, `twox-hash`, `proptest`, `zenbench`) are strictly `[dev-dependencies]` used for differential oracle testing and benchmarking.
+## Minimum supported Rust version
 
-## License
-
-Licensed under the [MIT License](https://github.com/imazen/zenlz/blob/main/LICENSE) (Copyright (c) 2020 Pascal Seitz; Copyright (c) 2026 Imazen).
+`zenlz4` builds on Rust **1.85** and newer (edition 2024).
 
 ## AI-Generated Code Notice
 
-Fork adaptations, hardening, internal pure-safe xxHash32, and test suites were developed with AI coding assistance. Not all code has been manually line-reviewed; review critical paths before production use.
+Fork adaptations, untrusted-input hardening, internal pure-safe xxHash32, and test suites were developed with AI coding assistance. Not all code has been manually line-reviewed; review critical paths before production use.
 
-## Image tech I maintain
+## License & Support
+
+Licensed under the **MIT License** ([LICENSE](https://github.com/imazen/zenlz4/blob/main/LICENSE)) — Copyright (c) 2020 Pascal Seitz; Copyright (c) 2026 Imazen.
+
+**Imazen-Supported:** Tier 1 — Core Production · **API (Semver):** Evolving
+
+**Engineering & QA:** `#![forbid(unsafe_code)]` · `no_std` (heapless block) · Linux / macOS / Windows · x86_64 / ARM64 / i686 / wasm32 · differential C `liblz4` interop tests
+
+Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the last 15 years, has been entirely focused on providing reliable OSS libraries, tools, and imaging servers to developers. Need our dual-licensed `zen*` codecs or imaging servers in closed-source or SaaS projects? One [All Products Pack](https://www.imazen.io/pricing) commercial-permissive license covers all of them (starting at $1 for qualifying startups/OSS).
+
+### Production Supply Chain (`zenlz4`)
+
+Non-dev (`[dependencies]`) graph: **0 crates** (0 direct, 0 transitive) — dev/test/bench dependencies excluded.
+
+## Part of the Imazen Ecosystem
 
 | | |
 |:--|:--|
-| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] · [zenjpegai] |
-| Codec internals | [zenrav1e] · [rav1d-safe] · [zenravif] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenav1-aom] · [jxl-gpu] |
-| Compression | [zenflate] · [zenzop] · [zenzstd] · [zenhash] |
-| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zensr] |
-| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] |
-| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
-| Psychovisual metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] · [squintly] · [codec-eval] |
-| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] |
-| Test corpora | [codec-corpus] · [imazen-26] · [all-the-images] · [zentrain-corpus] |
-| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenjxl-decoder] · [jxl-encoder] · [zenbitmaps] · [zentiff] |
+| Internals & compression | [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] · [zenav1-svt] · [zenflate] · [zenzstd] · **zenlz4** · [zenhash] |
+| Processing & color | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] · [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] · [zenyuv] · [lcms] |
+| Pipeline, metrics & ML | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zensim] · [zensim-regress] · [fast-ssim2] · [butteraugli] · [zenanalyze] · [zenpredict] · [zenpicker] · [zenanalyze-api] · [imazen-26] |
+| Rust foundations | [archmage] · [magetypes] · [magemath] · [enough] · [how-far] · [how-far-really] · [whereat] · [zenbench] · [winarm-cpufeatures] · [cargo-copter] · [cargo-read] |
+| Products & catalog | [Imageflow] ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) · [All 80+ crates & support tiers](https://www.imazen.io/open-source) · [All Products Pack](https://www.imazen.io/pricing) |
 
-<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+<sub>¹ 100% safe, pure-Rust codecs</sub>
 
-### General Rust awesomeness
-
-[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter] · [zenutils] · [errat] · [how-far] · [cargo-superwork] · [cargo-read] · [crate-mcp] · [winarm-cpufeatures] · [multiversed] · [org-watch] · [efficient-ui]
-
-[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
+[Imazen Open Source](https://www.imazen.io/open-source) · [All Products Pack ($1+)](https://www.imazen.io/pricing) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -115,24 +129,12 @@ Fork adaptations, hardening, internal pure-safe xxHash32, and test suites were d
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
 [jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic
 [zentiff]: https://github.com/imazen/zenextras
-[zenpdf]: https://github.com/imazen/zenextras
-[zensvg]: https://github.com/imazen/zenextras
-[zenjp2]: https://github.com/imazen/zenextras
-[zenraw]: https://github.com/imazen/zenraw
-[ultrahdr]: https://github.com/imazen/ultrahdr
-[zenjpegai]: https://github.com/imazen/zenjpegai
-[zenrav1e]: https://github.com/imazen/zenrav1e
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
-[zenravif]: https://github.com/imazen/cavif-rs
 [zenavif-parse]: https://github.com/imazen/zenavif
 [zenavif-serialize]: https://github.com/imazen/zenavif
 [zenav1-svt]: https://github.com/imazen/zenav1-svt
-[zenav1-aom]: https://github.com/imazen/zenav1-aom
-[jxl-gpu]: https://github.com/imazen/jxl-gpu
 [zenflate]: https://github.com/imazen/zenflate
-[zenzop]: https://github.com/imazen/zenzop
 [zenzstd]: https://github.com/imazen/zenzstd
 [zenhash]: https://github.com/imazen/zenhash
 [zenresize]: https://github.com/imazen/zenresize
@@ -141,50 +143,38 @@ Fork adaptations, hardening, internal pure-safe xxHash32, and test suites were d
 [zenfilters]: https://github.com/imazen/zenpipe
 [zensally]: https://github.com/imazen/zensally
 [zentone]: https://github.com/imazen/zentone
-[zensr]: https://github.com/imazen/zensr
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
 [garb]: https://github.com/imazen/garb
 [zenyuv]: https://github.com/imazen/zenjpeg
+[lcms]: https://github.com/imazen/lcms
 [zenpipe]: https://github.com/imazen/zenpipe
 [zencodec]: https://github.com/imazen/zencodec
 [zencodecs]: https://github.com/imazen/zenpipe
 [zenlayout]: https://github.com/imazen/zenpipe
 [zennode]: https://github.com/imazen/zennode
 [zenwasm]: https://github.com/imazen/zenwasm
-[zentract]: https://github.com/imazen/zentract
 [zensim]: https://github.com/imazen/zensim
+[zensim-regress]: https://github.com/imazen/zensim
 [fast-ssim2]: https://github.com/imazen/fast-ssim2
 [butteraugli]: https://github.com/imazen/butteraugli
-[zenmetrics]: https://github.com/imazen/zenmetrics
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
-[squintly]: https://github.com/imazen/squintly
-[codec-eval]: https://github.com/imazen/codec-eval
 [zenanalyze]: https://github.com/imazen/zenanalyze
 [zenpredict]: https://github.com/imazen/zenanalyze
 [zenpicker]: https://github.com/imazen/zenanalyze
 [zenanalyze-api]: https://github.com/imazen/zenanalyze
-[codec-corpus]: https://github.com/imazen/codec-corpus
 [imazen-26]: https://github.com/imazen/imazen-26
-[all-the-images]: https://github.com/imazen/all-the-images
-[zentrain-corpus]: https://github.com/imazen/zentrain-corpus
-[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
+[magemath]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
-[whereat]: https://github.com/lilith/whereat
-[cargo-copter]: https://github.com/imazen/cargo-copter
-[zenutils]: https://github.com/imazen/zenutils
-[errat]: https://github.com/imazen/errat
 [how-far]: https://github.com/imazen/how-far
-[cargo-superwork]: https://github.com/imazen/cargo-superwork
-[cargo-read]: https://github.com/imazen/cargo-read
-[crate-mcp]: https://github.com/imazen/crate-mcp
+[how-far-really]: https://github.com/imazen/how-far
+[whereat]: https://github.com/lilith/whereat
+[zenbench]: https://github.com/imazen/zenbench
 [winarm-cpufeatures]: https://github.com/imazen/winarm-cpufeatures
-[multiversed]: https://github.com/imazen/multiversed
-[org-watch]: https://github.com/imazen/org-watch
-[efficient-ui]: https://github.com/imazen/efficient-ui
+[cargo-copter]: https://github.com/imazen/cargo-copter
+[cargo-read]: https://github.com/imazen/cargo-read
 [Imageflow]: https://github.com/imazen/imageflow
 [Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
 [ImageResizer]: https://github.com/imazen/resizer

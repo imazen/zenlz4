@@ -1,7 +1,7 @@
 # CI-free public-API snapshot runner — detached workspace so plain `cargo test`
 # never compiles rustdoc/apidoc dependencies. Regenerate via `just api-doc`.
 [package]
-name = "zenlz-apidoc"
+name = "zenlz4-apidoc"
 version = "0.0.0"
 edition = "2024"
 publish = false

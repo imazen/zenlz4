@@ -9,7 +9,7 @@
 //!
 //! ```
 //! # #[cfg(feature = "alloc")] {
-//! use zenlz::block::{compress_prepend_size, decompress_size_prepended_with_limit};
+//! use zenlz4::block::{compress_prepend_size, decompress_size_prepended_with_limit};
 //! let input: &[u8] = b"Hello people, what's up?";
 //! let compressed = compress_prepend_size(input);
 //! let uncompressed = decompress_size_prepended_with_limit(&compressed, 1024).unwrap();
@@ -22,8 +22,8 @@ pub(crate) mod decompress;
 pub(crate) mod hashtable;
 
 pub use compress::{
-    CompressTable, checked_maximum_output_size, compress_into, compress_into_with_dict,
-    compress_into_with_table, get_maximum_output_size,
+    CompressTable, checked_max_compressed_size, compress_into, compress_into_with_dict,
+    compress_into_with_table, max_compressed_size,
 };
 #[cfg(feature = "alloc")]
 pub use compress::{
@@ -34,10 +34,10 @@ pub use compress::{
 #[cfg(feature = "alloc")]
 pub use decompress::{
     decompress, decompress_size_prepended, decompress_size_prepended_with_dict,
-    decompress_size_prepended_with_dict_and_limit, decompress_size_prepended_with_limit,
+    decompress_size_prepended_with_limit, decompress_size_prepended_with_limit_and_dict,
     decompress_with_dict,
 };
-pub use decompress::{decompress_into, decompress_into_with_dict};
+pub use decompress::{decompress_into, decompress_into_with_dict, decompress_size_prepended_into};
 
 use core::{error::Error, fmt};
 
@@ -104,7 +104,12 @@ pub enum DecompressError {
 #[non_exhaustive]
 pub enum CompressError {
     /// The provided output buffer is too small.
-    OutputTooSmall,
+    OutputTooSmall {
+        /// Minimum required output buffer size (`max_compressed_size(input.len())`).
+        expected: usize,
+        /// Actual size of the provided output buffer.
+        actual: usize,
+    },
     /// The input exceeds [`MAX_INPUT_SIZE`].
     InputTooLarge,
     /// Failed to allocate an internal or output buffer.
@@ -137,9 +142,9 @@ impl fmt::Display for DecompressError {
 impl fmt::Display for CompressError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::OutputTooSmall => f.write_str(
-                "output is too small for the compressed data, use get_maximum_output_size to \
-                 reserve enough space",
+            Self::OutputTooSmall { expected, actual } => write!(
+                f,
+                "output buffer is too small for compressed data, actual {actual}, expected at least {expected} (use max_compressed_size)"
             ),
             Self::InputTooLarge => write!(
                 f,
@@ -154,11 +159,11 @@ impl Error for DecompressError {}
 
 impl Error for CompressError {}
 
-/// Reads the 4-byte little-endian uncompressed size prefix used by
+/// Splits the 4-byte little-endian uncompressed size prefix used by
 /// `compress_prepend_size` and `decompress_size_prepended`, returning
 /// `(uncompressed_size, remaining_block_bytes)`.
 #[inline]
-pub fn uncompressed_size(input: &[u8]) -> Result<(usize, &[u8]), DecompressError> {
+pub fn split_uncompressed_size(input: &[u8]) -> Result<(usize, &[u8]), DecompressError> {
     let (&size_bytes, rest) = input
         .split_first_chunk::<4>()
         .ok_or(DecompressError::ExpectedAnotherByte)?;
