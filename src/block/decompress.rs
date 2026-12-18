@@ -392,7 +392,7 @@ pub fn decompress_size_prepended_into(
 }
 
 /// Decompresses all bytes of `input` into `output` with cooperative
-/// cancellation via `enough::Stop` (checked every 256 KiB of output).
+/// cancellation via `enough::Stop` (checked every 64 KiB of output).
 #[cfg(feature = "enough")]
 #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
 #[inline]

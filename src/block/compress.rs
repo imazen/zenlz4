@@ -392,6 +392,46 @@ fn compress_into_sink_with_progress<const USE_DICT: bool, P: ProgressCheck>(
     }
 }
 
+#[cfg(feature = "alloc")]
+#[inline]
+fn compress_into_sink_infallible<const USE_DICT: bool>(
+    input: &[u8],
+    output: &mut SliceSink<'_>,
+    mut dict_data: &[u8],
+) -> usize {
+    if USE_DICT && dict_data.len() > WINDOW_SIZE {
+        dict_data = &dict_data[dict_data.len() - WINDOW_SIZE..];
+    }
+    let result = if dict_data.len().saturating_add(input.len()) < u16::MAX as usize {
+        let mut dict = HashTable4KU16::new();
+        init_dict(&mut dict, dict_data);
+        compress_internal_with_progress::<_, USE_DICT, NoCheck>(
+            input,
+            0,
+            output,
+            &mut dict,
+            dict_data,
+            dict_data.len(),
+            &mut NoCheck,
+        )
+    } else {
+        let mut dict = HashTable4K::new();
+        init_dict(&mut dict, dict_data);
+        compress_internal_with_progress::<_, USE_DICT, NoCheck>(
+            input,
+            0,
+            output,
+            &mut dict,
+            dict_data,
+            dict_data.len(),
+            &mut NoCheck,
+        )
+    };
+    // Output buffer was sized to `checked_max_compressed_size(input.len())`
+    // and `NoCheck` never stops.
+    result.expect("output buffer sized to checked_max_compressed_size")
+}
+
 #[inline]
 fn compress_into_sink_with_dict<const USE_DICT: bool>(
     input: &[u8],
@@ -517,7 +557,7 @@ fn try_compress_into_vec_without_dict(
 }
 
 /// Compresses all bytes of `input` into `output` with cooperative cancellation
-/// via `enough::Stop` (checked every 256 KiB of input).
+/// via `enough::Stop` (checked every 64 KiB of input).
 #[cfg(feature = "enough")]
 #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
 #[inline]
@@ -636,8 +676,61 @@ pub fn try_compress_prepend_size_with_dict(
     try_compress_into_vec_with_dict::<true>(input, true, ext_dict)
 }
 
+#[cfg(feature = "alloc")]
+#[inline]
+fn compress_into_vec_with_dict<const USE_DICT: bool>(
+    input: &[u8],
+    prepend_size: bool,
+    dict_data: &[u8],
+) -> Vec<u8> {
+    if USE_DICT && dict_data.len() < MINMATCH {
+        return compress_into_vec_without_dict(input, prepend_size);
+    }
+    let prepend_len = if prepend_size {
+        assert!(
+            u32::try_from(input.len()).is_ok(),
+            "zenlz4 input length exceeds u32::MAX"
+        );
+        4
+    } else {
+        0
+    };
+    let max_block =
+        checked_max_compressed_size(input.len()).expect("zenlz4 input exceeds MAX_INPUT_SIZE");
+    let max_compressed_size = max_block
+        .checked_add(prepend_len)
+        .expect("zenlz4 compressed buffer size overflow");
+
+    // `vec![0u8; n]` goes directly through `alloc_zeroed` (calloc) without
+    // eagerly touching unwritten tail pages, unlike `try_reserve_exact` + `resize`.
+    let mut compressed = alloc::vec![0u8; max_compressed_size];
+
+    let out = if prepend_size {
+        compressed[..4].copy_from_slice(&(input.len() as u32).to_le_bytes());
+        &mut compressed[4..]
+    } else {
+        &mut compressed[..]
+    };
+
+    let compressed_len =
+        compress_into_sink_infallible::<USE_DICT>(input, &mut SliceSink::new(out, 0), dict_data);
+
+    compressed.truncate(prepend_len + compressed_len);
+    compressed.shrink_to_fit();
+    compressed
+}
+
+#[cfg(feature = "alloc")]
+#[cold]
+#[inline(never)]
+fn compress_into_vec_without_dict(input: &[u8], prepend_size: bool) -> Vec<u8> {
+    compress_into_vec_with_dict::<false>(input, prepend_size, b"")
+}
+
 /// Compresses all bytes of `input`, prepending the uncompressed size as a
 /// little-endian `u32`.
+///
+/// Allocates directly via `vec![0u8; ...]` (`alloc_zeroed`) for maximum speed.
 ///
 /// # Panics
 /// Panics if `input.len() > MAX_INPUT_SIZE` or allocation fails. Use
@@ -646,10 +739,12 @@ pub fn try_compress_prepend_size_with_dict(
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress_prepend_size(input: &[u8]) -> Vec<u8> {
-    try_compress_prepend_size(input).expect("zenlz4 block compression failed")
+    compress_into_vec_with_dict::<false>(input, true, b"")
 }
 
 /// Compresses all bytes of `input` into a raw LZ4 block.
+///
+/// Allocates directly via `vec![0u8; ...]` (`alloc_zeroed`) for maximum speed.
 ///
 /// # Panics
 /// Panics if `input.len() > MAX_INPUT_SIZE` or allocation fails. Use
@@ -658,10 +753,12 @@ pub fn compress_prepend_size(input: &[u8]) -> Vec<u8> {
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress(input: &[u8]) -> Vec<u8> {
-    try_compress(input).expect("zenlz4 block compression failed")
+    compress_into_vec_with_dict::<false>(input, false, b"")
 }
 
 /// Compresses all bytes of `input` with an external dictionary.
+///
+/// Allocates directly via `vec![0u8; ...]` (`alloc_zeroed`) for maximum speed.
 ///
 /// # Panics
 /// Panics if `input.len() > MAX_INPUT_SIZE` or allocation fails. Use
@@ -670,11 +767,13 @@ pub fn compress(input: &[u8]) -> Vec<u8> {
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress_with_dict(input: &[u8], ext_dict: &[u8]) -> Vec<u8> {
-    try_compress_with_dict(input, ext_dict).expect("zenlz4 block compression failed")
+    compress_into_vec_with_dict::<true>(input, false, ext_dict)
 }
 
 /// Compresses all bytes of `input` with an external dictionary, prepending the
 /// uncompressed size as a little-endian `u32`.
+///
+/// Allocates directly via `vec![0u8; ...]` (`alloc_zeroed`) for maximum speed.
 ///
 /// # Panics
 /// Panics if `input.len() > MAX_INPUT_SIZE` or allocation fails. Use
@@ -683,7 +782,7 @@ pub fn compress_with_dict(input: &[u8], ext_dict: &[u8]) -> Vec<u8> {
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress_prepend_size_with_dict(input: &[u8], ext_dict: &[u8]) -> Vec<u8> {
-    try_compress_prepend_size_with_dict(input, ext_dict).expect("zenlz4 block compression failed")
+    compress_into_vec_with_dict::<true>(input, true, ext_dict)
 }
 
 #[derive(Debug)]
