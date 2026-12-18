@@ -5,11 +5,7 @@ use crate::block::{
     CompressError, END_OFFSET, LZ4_MIN_LENGTH, MAX_DISTANCE, MAX_INPUT_SIZE, MFLIMIT, MINMATCH,
     WINDOW_SIZE,
 };
-#[cfg(feature = "how-far")]
-use crate::progress::PulseCheck;
-#[cfg(feature = "enough")]
-use crate::progress::StopCheck;
-use crate::progress::{CHECK_INTERVAL_BYTES, NoCheck, ProgressCheck, StopErr};
+use crate::progress::{CHECK_INTERVAL_BYTES, Progress, StopErr};
 use crate::sink::SliceSink;
 
 #[inline(always)]
@@ -161,32 +157,29 @@ pub(crate) fn compress_internal<T: HashTable, const USE_DICT: bool>(
     ext_dict: &[u8],
     input_stream_offset: usize,
 ) -> Result<usize, CompressError> {
-    compress_internal_with_progress::<T, USE_DICT, NoCheck>(
+    compress_internal_with_progress::<T, USE_DICT>(
         input,
         input_pos,
         output,
         dict,
         ext_dict,
         input_stream_offset,
-        &mut NoCheck,
+        &mut Progress::none(),
     )
 }
 
 #[inline(never)]
-pub(crate) fn compress_internal_with_progress<
-    T: HashTable,
-    const USE_DICT: bool,
-    P: ProgressCheck,
->(
+pub(crate) fn compress_internal_with_progress<T: HashTable, const USE_DICT: bool>(
     input: &[u8],
     input_pos: usize,
     output: &mut SliceSink<'_>,
     dict: &mut T,
     ext_dict: &[u8],
     input_stream_offset: usize,
-    progress: &mut P,
+    progress: &mut Progress<'_>,
 ) -> Result<usize, CompressError> {
-    if P::ACTIVE {
+    let track_progress = progress.is_active();
+    if track_progress {
         progress.check_initial().map_err(map_stop_compress)?;
     }
     assert!(input_pos <= input.len());
@@ -216,7 +209,7 @@ pub(crate) fn compress_internal_with_progress<
     let output_start_pos = output.pos();
     if block_len < LZ4_MIN_LENGTH {
         handle_last_literals(output, input, input_pos);
-        if P::ACTIVE {
+        if track_progress {
             progress
                 .record_bytes(block_len)
                 .map_err(map_stop_compress)?;
@@ -230,6 +223,11 @@ pub(crate) fn compress_internal_with_progress<
     let mut literal_start = input_pos;
     let mut cur = input_pos;
     let mut last_reported_cur = input_pos;
+    let mut next_check_cur = if track_progress {
+        input_pos.saturating_add(CHECK_INTERVAL_BYTES)
+    } else {
+        usize::MAX
+    };
 
     if cur == 0 && input_stream_offset == 0 {
         let hash = T::get_hash_at(input, 0);
@@ -238,11 +236,12 @@ pub(crate) fn compress_internal_with_progress<
     }
 
     loop {
-        if P::ACTIVE && cur - last_reported_cur >= CHECK_INTERVAL_BYTES {
+        if cur >= next_check_cur {
             progress
                 .record_bytes(cur - last_reported_cur)
                 .map_err(map_stop_compress)?;
             last_reported_cur = cur;
+            next_check_cur = cur.saturating_add(CHECK_INTERVAL_BYTES);
         }
         let mut step_size;
         let mut candidate;
@@ -260,7 +259,7 @@ pub(crate) fn compress_internal_with_progress<
 
             if cur > end_pos_check {
                 handle_last_literals(output, input, literal_start);
-                if P::ACTIVE {
+                if track_progress {
                     progress
                         .record_bytes(input.len() - last_reported_cur)
                         .map_err(map_stop_compress)?;
@@ -269,11 +268,12 @@ pub(crate) fn compress_internal_with_progress<
                 return Ok(output.pos() - output_start_pos);
             }
 
-            if P::ACTIVE && cur - last_reported_cur >= CHECK_INTERVAL_BYTES {
+            if cur >= next_check_cur {
                 progress
                     .record_bytes(cur - last_reported_cur)
                     .map_err(map_stop_compress)?;
                 last_reported_cur = cur;
+                next_check_cur = cur.saturating_add(CHECK_INTERVAL_BYTES);
             }
 
             let hash = T::get_hash_at(input, cur);
@@ -345,14 +345,14 @@ pub(crate) fn compress_internal_with_progress<
 }
 
 #[inline]
-fn compress_into_sink_with_progress<const USE_DICT: bool, P: ProgressCheck>(
+fn compress_into_sink_with_progress<const USE_DICT: bool>(
     input: &[u8],
     output: &mut SliceSink<'_>,
     mut dict_data: &[u8],
-    progress: &mut P,
+    progress: &mut Progress<'_>,
 ) -> Result<usize, CompressError> {
     if USE_DICT && dict_data.len() < MINMATCH {
-        return compress_into_sink_with_progress::<false, P>(input, output, b"", progress);
+        return compress_into_sink_with_progress::<false>(input, output, b"", progress);
     }
 
     if dict_data.len() > WINDOW_SIZE {
@@ -365,7 +365,7 @@ fn compress_into_sink_with_progress<const USE_DICT: bool, P: ProgressCheck>(
         #[cfg(not(feature = "alloc"))]
         let mut dict = HashTable4KU16::new();
         init_dict(&mut dict, dict_data);
-        compress_internal_with_progress::<_, USE_DICT, P>(
+        compress_internal_with_progress::<_, USE_DICT>(
             input,
             0,
             output,
@@ -380,7 +380,7 @@ fn compress_into_sink_with_progress<const USE_DICT: bool, P: ProgressCheck>(
         #[cfg(not(feature = "alloc"))]
         let mut dict = HashTable4K::new();
         init_dict(&mut dict, dict_data);
-        compress_internal_with_progress::<_, USE_DICT, P>(
+        compress_internal_with_progress::<_, USE_DICT>(
             input,
             0,
             output,
@@ -405,30 +405,14 @@ fn compress_into_sink_infallible<const USE_DICT: bool>(
     let result = if dict_data.len().saturating_add(input.len()) < u16::MAX as usize {
         let mut dict = HashTable4KU16::new();
         init_dict(&mut dict, dict_data);
-        compress_internal_with_progress::<_, USE_DICT, NoCheck>(
-            input,
-            0,
-            output,
-            &mut dict,
-            dict_data,
-            dict_data.len(),
-            &mut NoCheck,
-        )
+        compress_internal::<_, USE_DICT>(input, 0, output, &mut dict, dict_data, dict_data.len())
     } else {
         let mut dict = HashTable4K::new();
         init_dict(&mut dict, dict_data);
-        compress_internal_with_progress::<_, USE_DICT, NoCheck>(
-            input,
-            0,
-            output,
-            &mut dict,
-            dict_data,
-            dict_data.len(),
-            &mut NoCheck,
-        )
+        compress_internal::<_, USE_DICT>(input, 0, output, &mut dict, dict_data, dict_data.len())
     };
     // Output buffer was sized to `checked_max_compressed_size(input.len())`
-    // and `NoCheck` never stops.
+    // and `Progress::none()` never stops.
     result.expect("output buffer sized to checked_max_compressed_size")
 }
 
@@ -438,7 +422,7 @@ fn compress_into_sink_with_dict<const USE_DICT: bool>(
     output: &mut SliceSink<'_>,
     dict_data: &[u8],
 ) -> Result<usize, CompressError> {
-    compress_into_sink_with_progress::<USE_DICT, NoCheck>(input, output, dict_data, &mut NoCheck)
+    compress_into_sink_with_progress::<USE_DICT>(input, output, dict_data, &mut Progress::none())
 }
 
 #[inline]
@@ -566,17 +550,17 @@ pub fn compress_into_with_stop(
     output: &mut [u8],
     stop: &dyn enough::Stop,
 ) -> Result<usize, CompressError> {
-    let mut check = StopCheck::new(stop);
-    compress_into_sink_with_progress::<false, _>(
+    let mut progress = Progress::stop(stop);
+    compress_into_sink_with_progress::<false>(
         input,
         &mut SliceSink::new(output, 0),
         b"",
-        &mut check,
+        &mut progress,
     )
 }
 
 /// Compresses all bytes of `input` into `output` with cooperative cancellation
-/// and byte progress reporting via `how_far::Pulse`.
+/// and uncompressed-byte progress reporting via `how_far::Pulse`.
 #[cfg(feature = "how-far")]
 #[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
 #[inline]
@@ -585,57 +569,61 @@ pub fn compress_into_with_pulse(
     output: &mut [u8],
     pulse: &dyn how_far::Pulse,
 ) -> Result<usize, CompressError> {
-    let mut check = PulseCheck::new(pulse);
-    compress_into_sink_with_progress::<false, _>(
+    let mut progress = Progress::pulse(pulse);
+    compress_into_sink_with_progress::<false>(
         input,
         &mut SliceSink::new(output, 0),
         b"",
-        &mut check,
+        &mut progress,
     )
+}
+
+#[cfg(all(feature = "alloc", feature = "enough"))]
+fn try_compress_with_progress(
+    input: &[u8],
+    progress: &mut Progress<'_>,
+) -> Result<Vec<u8>, CompressError> {
+    progress.check_initial().map_err(map_stop_compress)?;
+    let max_compressed =
+        checked_max_compressed_size(input.len()).ok_or(CompressError::InputTooLarge)?;
+    let mut compressed = Vec::new();
+    compressed
+        .try_reserve_exact(max_compressed)
+        .map_err(|_| CompressError::AllocationFailed)?;
+    compressed.resize(max_compressed, 0);
+    let len = compress_into_sink_with_progress::<false>(
+        input,
+        &mut SliceSink::new(&mut compressed, 0),
+        b"",
+        progress,
+    )?;
+    compressed.truncate(len);
+    compressed.shrink_to_fit();
+    Ok(compressed)
 }
 
 /// Fallibly compresses `input` into a new `Vec<u8>` with cooperative
 /// cancellation via `enough::Stop`.
 #[cfg(all(feature = "alloc", feature = "enough"))]
 #[cfg_attr(docsrs, doc(cfg(all(feature = "alloc", feature = "enough"))))]
+#[inline]
 pub fn try_compress_with_stop(
     input: &[u8],
     stop: &dyn enough::Stop,
 ) -> Result<Vec<u8>, CompressError> {
-    stop.check()?;
-    let max_compressed =
-        checked_max_compressed_size(input.len()).ok_or(CompressError::InputTooLarge)?;
-    let mut compressed = Vec::new();
-    compressed
-        .try_reserve_exact(max_compressed)
-        .map_err(|_| CompressError::AllocationFailed)?;
-    compressed.resize(max_compressed, 0);
-    let len = compress_into_with_stop(input, &mut compressed, stop)?;
-    compressed.truncate(len);
-    compressed.shrink_to_fit();
-    Ok(compressed)
+    try_compress_with_progress(input, &mut Progress::stop(stop))
 }
 
 /// Fallibly compresses `input` into a new `Vec<u8>` with cooperative
-/// cancellation and byte progress reporting via `how_far::Pulse`.
+/// cancellation and uncompressed-byte progress reporting via `how_far::Pulse`.
 #[cfg(feature = "how-far")]
 #[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+#[inline]
 pub fn try_compress_with_pulse(
     input: &[u8],
     pulse: &dyn how_far::Pulse,
 ) -> Result<Vec<u8>, CompressError> {
-    pulse.check()?;
-    let max_compressed =
-        checked_max_compressed_size(input.len()).ok_or(CompressError::InputTooLarge)?;
-    let mut compressed = Vec::new();
-    compressed
-        .try_reserve_exact(max_compressed)
-        .map_err(|_| CompressError::AllocationFailed)?;
-    compressed.resize(max_compressed, 0);
-    let len = compress_into_with_pulse(input, &mut compressed, pulse)?;
-    compressed.truncate(len);
-    compressed.shrink_to_fit();
-    Ok(compressed)
+    try_compress_with_progress(input, &mut Progress::pulse(pulse))
 }
 
 /// Fallibly compresses `input` into a new `Vec<u8>`, returning an error if

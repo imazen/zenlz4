@@ -1,11 +1,7 @@
 //! Safe LZ4 block decompression algorithm.
 
 use crate::block::{DecompressError, MINMATCH};
-#[cfg(feature = "how-far")]
-use crate::progress::PulseCheck;
-#[cfg(feature = "enough")]
-use crate::progress::StopCheck;
-use crate::progress::{CHECK_INTERVAL_BYTES, NoCheck, ProgressCheck, StopErr};
+use crate::progress::{CHECK_INTERVAL_BYTES, Progress, StopErr};
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -100,29 +96,35 @@ pub(crate) fn decompress_internal<const USE_DICT: bool>(
     initial_output_pos: usize,
     ext_dict: &[u8],
 ) -> Result<usize, DecompressError> {
-    decompress_internal_with_progress::<USE_DICT, NoCheck>(
+    decompress_internal_with_progress::<USE_DICT>(
         input,
         output,
         initial_output_pos,
         ext_dict,
-        &mut NoCheck,
+        &mut Progress::none(),
     )
 }
 
 #[inline]
-pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool, P: ProgressCheck>(
+pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool>(
     mut input: &[u8],
     output: &mut [u8],
     initial_output_pos: usize,
     ext_dict: &[u8],
-    progress: &mut P,
+    progress: &mut Progress<'_>,
 ) -> Result<usize, DecompressError> {
-    if P::ACTIVE {
+    let track_progress = progress.is_active();
+    if track_progress {
         progress.check_initial().map_err(map_stop_decompress)?;
     }
     assert!(initial_output_pos <= output.len());
     let mut output_pos = initial_output_pos;
     let mut last_reported_pos = initial_output_pos;
+    let mut next_check_pos = if track_progress {
+        initial_output_pos.saturating_add(CHECK_INTERVAL_BYTES)
+    } else {
+        usize::MAX
+    };
     const SAFE_INPUT_MARGIN: usize = 16 /* literal copy */ + 2 /* u16 match offset */;
     let mut safe_output_margin = 16 /* literal copy */ + 18 /* match copy */;
     if USE_DICT {
@@ -130,11 +132,12 @@ pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool, P: Progres
     }
 
     loop {
-        if P::ACTIVE && output_pos - last_reported_pos >= CHECK_INTERVAL_BYTES {
+        if output_pos >= next_check_pos {
             progress
                 .record_bytes(output_pos - last_reported_pos)
                 .map_err(map_stop_decompress)?;
             last_reported_pos = output_pos;
+            next_check_pos = output_pos.saturating_add(CHECK_INTERVAL_BYTES);
         }
         let Some((&token, rest)) = input.split_first() else {
             return Err(DecompressError::ExpectedAnotherByte);
@@ -260,7 +263,7 @@ pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool, P: Progres
         output_pos += match_length;
     }
 
-    if P::ACTIVE {
+    if track_progress {
         progress
             .record_bytes(output_pos - last_reported_pos)
             .map_err(map_stop_decompress)?;
@@ -401,12 +404,11 @@ pub fn decompress_into_with_stop(
     output: &mut [u8],
     stop: &dyn enough::Stop,
 ) -> Result<usize, DecompressError> {
-    let mut check = StopCheck::new(stop);
-    decompress_internal_with_progress::<false, _>(input, output, 0, b"", &mut check)
+    decompress_internal_with_progress::<false>(input, output, 0, b"", &mut Progress::stop(stop))
 }
 
 /// Decompresses all bytes of `input` into `output` with cooperative
-/// cancellation and byte progress reporting via `how_far::Pulse`.
+/// cancellation and uncompressed-byte progress reporting via `how_far::Pulse`.
 #[cfg(feature = "how-far")]
 #[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
 #[inline]
@@ -415,57 +417,64 @@ pub fn decompress_into_with_pulse(
     output: &mut [u8],
     pulse: &dyn how_far::Pulse,
 ) -> Result<usize, DecompressError> {
-    let mut check = PulseCheck::new(pulse);
-    decompress_internal_with_progress::<false, _>(input, output, 0, b"", &mut check)
+    decompress_internal_with_progress::<false>(input, output, 0, b"", &mut Progress::pulse(pulse))
+}
+
+#[cfg(all(feature = "alloc", feature = "enough"))]
+fn decompress_size_prepended_with_limit_and_progress(
+    input: &[u8],
+    max_output_size: usize,
+    progress: &mut Progress<'_>,
+) -> Result<Vec<u8>, DecompressError> {
+    progress.check_initial().map_err(map_stop_decompress)?;
+    let (uncompressed_size, block) = super::split_uncompressed_size(input)?;
+    if uncompressed_size > max_output_size {
+        return Err(DecompressError::OutputTooLarge {
+            expected: uncompressed_size,
+            max: max_output_size,
+        });
+    }
+    let alloc_len = uncompressed_size.min(max_possible_uncompressed_size(block.len()));
+    let mut decompressed = try_alloc_zeroed(alloc_len)?;
+    let decomp_len =
+        decompress_internal_with_progress::<false>(block, &mut decompressed, 0, b"", progress)?;
+    decompressed.truncate(decomp_len);
+    Ok(decompressed)
 }
 
 /// Decompresses size-prepended LZ4 block data into a new `Vec<u8>`, enforcing
 /// `max_output_size` and cooperative cancellation via `enough::Stop`.
 #[cfg(all(feature = "alloc", feature = "enough"))]
 #[cfg_attr(docsrs, doc(cfg(all(feature = "alloc", feature = "enough"))))]
+#[inline]
 pub fn decompress_size_prepended_with_limit_and_stop(
     input: &[u8],
     max_output_size: usize,
     stop: &dyn enough::Stop,
 ) -> Result<Vec<u8>, DecompressError> {
-    stop.check()?;
-    let (uncompressed_size, block) = super::split_uncompressed_size(input)?;
-    if uncompressed_size > max_output_size {
-        return Err(DecompressError::OutputTooLarge {
-            expected: uncompressed_size,
-            max: max_output_size,
-        });
-    }
-    let alloc_len = uncompressed_size.min(max_possible_uncompressed_size(block.len()));
-    let mut decompressed = try_alloc_zeroed(alloc_len)?;
-    let decomp_len = decompress_into_with_stop(block, &mut decompressed, stop)?;
-    decompressed.truncate(decomp_len);
-    Ok(decompressed)
+    decompress_size_prepended_with_limit_and_progress(
+        input,
+        max_output_size,
+        &mut Progress::stop(stop),
+    )
 }
 
 /// Decompresses size-prepended LZ4 block data into a new `Vec<u8>`, enforcing
-/// `max_output_size`, cooperative cancellation, and byte progress via
-/// `how_far::Pulse`.
+/// `max_output_size`, cooperative cancellation, and uncompressed-byte progress
+/// via `how_far::Pulse`.
 #[cfg(feature = "how-far")]
 #[cfg_attr(docsrs, doc(cfg(feature = "how-far")))]
+#[inline]
 pub fn decompress_size_prepended_with_limit_and_pulse(
     input: &[u8],
     max_output_size: usize,
     pulse: &dyn how_far::Pulse,
 ) -> Result<Vec<u8>, DecompressError> {
-    pulse.check()?;
-    let (uncompressed_size, block) = super::split_uncompressed_size(input)?;
-    if uncompressed_size > max_output_size {
-        return Err(DecompressError::OutputTooLarge {
-            expected: uncompressed_size,
-            max: max_output_size,
-        });
-    }
-    let alloc_len = uncompressed_size.min(max_possible_uncompressed_size(block.len()));
-    let mut decompressed = try_alloc_zeroed(alloc_len)?;
-    let decomp_len = decompress_into_with_pulse(block, &mut decompressed, pulse)?;
-    decompressed.truncate(decomp_len);
-    Ok(decompressed)
+    decompress_size_prepended_with_limit_and_progress(
+        input,
+        max_output_size,
+        &mut Progress::pulse(pulse),
+    )
 }
 
 /// Decompresses all bytes of `input` into a new `Vec<u8>`.
