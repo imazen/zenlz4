@@ -1,5 +1,5 @@
 [package]
-name = "zenlz"
+name = "zenlz4"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
@@ -11,8 +11,8 @@ authors = [
 ]
 description = "Unconditionally safe (#![forbid(unsafe_code)]), zero-dependency pure Rust LZ4 block and frame compression and decompression"
 license = "MIT"
-homepage = "https://github.com/imazen/zenlz"
-repository = "https://github.com/imazen/zenlz"
+homepage = "https://github.com/imazen/zenlz4"
+repository = "https://github.com/imazen/zenlz4"
 readme = "README.crates.md"
 keywords = ["lz4", "compression", "decompression", "no-std", "safe"]
 categories = ["compression", "no-std"]

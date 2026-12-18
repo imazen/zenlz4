@@ -1,4 +1,4 @@
-# zenlz public API — additions from non-default features
+# zenlz4 public API — additions from non-default features
 # features: alloc,frame,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a

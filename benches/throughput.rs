@@ -1,4 +1,4 @@
-//! Interleaved paired throughput benchmark: `zenlz` vs `lz4_flex 0.14.2` (safe)
+//! Interleaved paired throughput benchmark: `zenlz4` vs `lz4_flex 0.14.2` (safe)
 //! vs C `liblz4` (`lzzzz 2.0.0`).
 //!
 //! Run: `cargo bench --bench throughput`
@@ -33,7 +33,7 @@ fn make_json_corpus(target_len: usize) -> Vec<u8> {
     let mut i = 0u32;
     while out.len() < target_len {
         let rec = format!(
-            "{{\"id\":{i},\"service\":\"zenlz-proxy\",\"region\":\"us-west-{}\",\"status\":200,\"latency_us\":{},\"bytes\":{},\"ok\":true}}\n",
+            "{{\"id\":{i},\"service\":\"zenlz4-proxy\",\"region\":\"us-west-{}\",\"status\":200,\"latency_us\":{},\"bytes\":{},\"ok\":true}}\n",
             i % 4,
             120 + (i.wrapping_mul(37) % 900),
             512 + (i.wrapping_mul(113) % 4096),
@@ -63,12 +63,13 @@ fn throughput_benchmarks(suite: &mut Suite) {
 
             {
                 let data = data.clone();
-                g.bench("zenlz", move |b| {
-                    let mut table = zenlz::block::CompressTable::large();
-                    let mut out = vec![0u8; zenlz::block::get_maximum_output_size(len)];
+                g.bench("zenlz4", move |b| {
+                    let mut table = zenlz4::block::CompressTable::large();
+                    let mut out = vec![0u8; zenlz4::block::max_compressed_size(len)];
                     b.iter(|| {
-                        let n = zenlz::block::compress_into_with_table(&data, &mut out, &mut table)
-                            .unwrap();
+                        let n =
+                            zenlz4::block::compress_into_with_table(&data, &mut out, &mut table)
+                                .unwrap();
                         black_box(n)
                     })
                 });
@@ -100,17 +101,17 @@ fn throughput_benchmarks(suite: &mut Suite) {
             }
         });
 
-        // Block decompression (all decode the exact same zenlz-compressed block)
-        let compressed_block = zenlz::block::compress(&data);
+        // Block decompression (all decode the exact same zenlz4-compressed block)
+        let compressed_block = zenlz4::block::compress(&data);
         suite.group(format!("block_decompress_{name}"), |g| {
             g.throughput(Throughput::Bytes(len as u64));
 
             {
                 let comp = compressed_block.clone();
-                g.bench("zenlz", move |b| {
+                g.bench("zenlz4", move |b| {
                     let mut out = vec![0u8; len];
                     b.iter(|| {
-                        let n = zenlz::block::decompress_into(&comp, &mut out).unwrap();
+                        let n = zenlz4::block::decompress_into(&comp, &mut out).unwrap();
                         black_box(n)
                     })
                 });
@@ -143,9 +144,9 @@ fn throughput_benchmarks(suite: &mut Suite) {
 
             {
                 let data = data.clone();
-                g.bench("zenlz", move |b| {
+                g.bench("zenlz4", move |b| {
                     b.iter(|| {
-                        let out = zenlz::compress_frame(&data).unwrap();
+                        let out = zenlz4::compress_frame(&data).unwrap();
                         black_box(out.len())
                     })
                 });
@@ -180,16 +181,16 @@ fn throughput_benchmarks(suite: &mut Suite) {
             }
         });
 
-        // Frame decompression (all decode the exact same zenlz-compressed frame)
-        let compressed_frame = zenlz::compress_frame(&data).unwrap();
+        // Frame decompression (all decode the exact same zenlz4-compressed frame)
+        let compressed_frame = zenlz4::compress_frame(&data).unwrap();
         suite.group(format!("frame_decompress_{name}"), |g| {
             g.throughput(Throughput::Bytes(len as u64));
 
             {
                 let comp = compressed_frame.clone();
-                g.bench("zenlz", move |b| {
+                g.bench("zenlz4", move |b| {
                     b.iter(|| {
-                        let out = zenlz::decompress_frame(&comp).unwrap();
+                        let out = zenlz4::decompress_frame(&comp).unwrap();
                         black_box(out.len())
                     })
                 });

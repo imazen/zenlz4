@@ -13,9 +13,10 @@
 //! - **LZ4 Frame format** (`frame` module, enabled by default): streaming
 //!   `frame::FrameEncoder` (`std::io::Write`) and `frame::FrameDecoder`
 //!   (`std::io::Read` / `BufRead`), plus one-shot `compress_frame`,
-//!   `decompress_frame`, and `decompress_frame_with_limit`. Prefer the
-//!   frame format unless you specifically need raw blocks: frames carry magic
-//!   bytes, block sizes, and optional xxHash32 integrity checksums.
+//!   `compress_frame_with_info`, `decompress_frame`, and
+//!   `decompress_frame_with_limit`. Prefer the frame format unless you
+//!   specifically need raw blocks: frames carry magic bytes, block sizes, and
+//!   xxHash32 integrity checksums (enabled by default).
 //! - **LZ4 Block format** ([`block`], works in `no_std`, even without `alloc`):
 //!   raw blocks ([`block::compress_into`], [`block::decompress_into`]),
 //!   size-prepended blocks, external dictionaries, and reusable
@@ -25,9 +26,9 @@
 //!
 //! ```
 //! # #[cfg(feature = "frame")] {
-//! let input = b"Hello, zenlz! Hello, zenlz! Hello, zenlz!";
-//! let compressed = zenlz::compress_frame(input).unwrap();
-//! let decompressed = zenlz::decompress_frame(&compressed).unwrap();
+//! let input = b"Hello, zenlz4! Hello, zenlz4! Hello, zenlz4!";
+//! let compressed = zenlz4::compress_frame(input).unwrap();
+//! let decompressed = zenlz4::decompress_frame(&compressed).unwrap();
 //! assert_eq!(decompressed, input);
 //! # }
 //! ```
@@ -40,7 +41,7 @@
 //! let stdin = io::stdin();
 //! let stdout = io::stdout();
 //! let mut rdr = stdin.lock();
-//! let mut wtr = zenlz::frame::FrameEncoder::new(stdout.lock());
+//! let mut wtr = zenlz4::frame::FrameEncoder::new(stdout.lock());
 //! io::copy(&mut rdr, &mut wtr).expect("I/O operation failed");
 //! wtr.finish().unwrap();
 //! # }
@@ -50,7 +51,7 @@
 //!
 //! ```
 //! # #[cfg(feature = "alloc")] {
-//! use zenlz::block::{compress_prepend_size, decompress_size_prepended_with_limit};
+//! use zenlz4::block::{compress_prepend_size, decompress_size_prepended_with_limit};
 //! let input: &[u8] = b"Hello people, what's up?";
 //! let compressed = compress_prepend_size(input);
 //! let uncompressed = decompress_size_prepended_with_limit(&compressed, 1024).unwrap();
@@ -66,7 +67,7 @@
 //!   integration.
 //! - `alloc` *(implied by `std`)*: allocating convenience APIs returning `Vec<u8>`.
 //!
-//! With `default-features = false`, `zenlz` is `no_std` and heapless, providing
+//! With `default-features = false`, `zenlz4` is `no_std` and heapless, providing
 //! the `_into` block APIs and [`block::CompressTable`].
 
 #![forbid(unsafe_code)]
@@ -94,4 +95,7 @@ mod xxhash32;
 
 #[cfg(feature = "frame")]
 #[cfg_attr(docsrs, doc(cfg(feature = "frame")))]
-pub use frame::{compress_frame, decompress_frame, decompress_frame_with_limit};
+pub use frame::{
+    compress as compress_frame, compress_with_info as compress_frame_with_info,
+    decompress as decompress_frame, decompress_with_limit as decompress_frame_with_limit,
+};

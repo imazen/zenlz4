@@ -6,16 +6,19 @@
 use std::io::{ErrorKind, Read, Write};
 
 use proptest::prelude::*;
-use zenlz::block::{
+use zenlz4::block::{
     CompressError, CompressTable, DecompressError, compress, compress_into,
     compress_into_with_dict, compress_into_with_table, compress_prepend_size,
     compress_prepend_size_with_dict, compress_with_dict, decompress, decompress_into,
-    decompress_into_with_dict, decompress_size_prepended, decompress_size_prepended_with_dict,
-    decompress_size_prepended_with_dict_and_limit, decompress_size_prepended_with_limit,
-    decompress_with_dict, get_maximum_output_size, try_compress, try_compress_prepend_size,
+    decompress_into_with_dict, decompress_size_prepended, decompress_size_prepended_into,
+    decompress_size_prepended_with_dict, decompress_size_prepended_with_limit,
+    decompress_size_prepended_with_limit_and_dict, decompress_with_dict, max_compressed_size,
+    try_compress, try_compress_prepend_size,
 };
-use zenlz::frame::{
+use zenlz4::frame::{
     BlockMode, BlockSize, Error as FrameError, FrameDecoder, FrameEncoder, FrameInfo,
+};
+use zenlz4::{
     compress_frame, compress_frame_with_info, decompress_frame, decompress_frame_with_limit,
 };
 
@@ -50,11 +53,11 @@ fn make_prng_bytes(len: usize, seed: u64) -> Vec<u8> {
 }
 
 fn verify_full_interop(data: &[u8]) {
-    // 1. Block raw roundtrip: zenlz <-> zenlz
+    // 1. Block raw roundtrip: zenlz4 <-> zenlz4
     let c_zen = compress(data);
     assert_eq!(decompress(&c_zen, data.len()).unwrap(), data);
 
-    // 2. Block size-prepended: zenlz <-> lz4_flex
+    // 2. Block size-prepended: zenlz4 <-> lz4_flex
     let cp_zen = compress_prepend_size(data);
     assert_eq!(decompress_size_prepended(&cp_zen).unwrap(), data);
     assert_eq!(
@@ -68,7 +71,7 @@ fn verify_full_interop(data: &[u8]) {
     let cp_flex = lz4_flex::block::compress_prepend_size(data);
     assert_eq!(decompress_size_prepended(&cp_flex).unwrap(), data);
 
-    // 3. Block raw: zenlz <-> C liblz4 (lzzzz)
+    // 3. Block raw: zenlz4 <-> C liblz4 (lzzzz)
     let mut c_out = vec![0u8; data.len()];
     let c_len = lzzzz::lz4::decompress(&c_zen, &mut c_out).unwrap();
     assert_eq!(&c_out[..c_len], data);
@@ -78,13 +81,13 @@ fn verify_full_interop(data: &[u8]) {
         lzzzz::lz4::compress_to_vec(data, &mut c_comp, lzzzz::lz4::ACC_LEVEL_DEFAULT).unwrap();
         assert_eq!(decompress(&c_comp, data.len()).unwrap(), data);
 
-        // Also test C LZ4-HC output decoded by zenlz!
+        // Also test C LZ4-HC output decoded by zenlz4!
         let mut hc_comp = Vec::new();
         lzzzz::lz4_hc::compress_to_vec(data, &mut hc_comp, lzzzz::lz4_hc::CLEVEL_DEFAULT).unwrap();
         assert_eq!(decompress(&hc_comp, data.len()).unwrap(), data);
     }
 
-    // 4. Frame: zenlz <-> C liblz4 (lzzzz) <-> lz4_flex
+    // 4. Frame: zenlz4 <-> C liblz4 (lzzzz) <-> lz4_flex
     let f_zen = compress_frame(data).unwrap();
     assert_eq!(decompress_frame(&f_zen).unwrap(), data);
 
@@ -97,7 +100,7 @@ fn verify_full_interop(data: &[u8]) {
     flex_dec.read_to_end(&mut flex_out).unwrap();
     assert_eq!(flex_out, data);
 
-    // C liblz4 frame -> zenlz
+    // C liblz4 frame -> zenlz4
     for independent in [true, false] {
         let pref = lzzzz::lz4f::PreferencesBuilder::new()
             .block_mode(if independent {
@@ -140,7 +143,7 @@ fn compress_bound_matches_c_liblz4() {
     for len in [
         0usize, 1, 12, 13, 254, 255, 256, 1024, 65_535, 65_536, 1_048_576,
     ] {
-        let zen_bound = get_maximum_output_size(len);
+        let zen_bound = max_compressed_size(len);
         let c_bound = lzzzz::lz4::max_compressed_size(len);
         assert_eq!(zen_bound, c_bound, "mismatch at len={len}");
 
@@ -180,7 +183,7 @@ fn frame_all_flag_combinations_interop_with_liblz4() {
 
                         let encoded = compress_frame_with_info(&data, info).unwrap();
 
-                        // Decode with zenlz
+                        // Decode with zenlz4
                         let decoded = decompress_frame(&encoded).unwrap();
                         assert_eq!(decoded, data);
 
@@ -196,7 +199,7 @@ fn frame_all_flag_combinations_interop_with_liblz4() {
 }
 
 #[test]
-fn liblz4_frame_all_options_decoded_by_zenlz() {
+fn liblz4_frame_all_options_decoded_by_zenlz4() {
     let data = make_text_corpus(300_000);
     let block_sizes = [
         lzzzz::lz4f::BlockSize::Max64KB,
@@ -501,7 +504,7 @@ fn decompression_bomb_limits_enforced() {
         })
     ));
     assert!(matches!(
-        decompress_size_prepended_with_dict_and_limit(&block_bomb, b"dict", 50_000),
+        decompress_size_prepended_with_limit_and_dict(&block_bomb, 50_000, b"dict"),
         Err(DecompressError::OutputTooLarge {
             expected: 2_097_152,
             max: 50_000
@@ -515,24 +518,35 @@ fn compress_table_reuse_and_upgrade() {
     let small_in = make_text_corpus(2048);
     let large_in = make_text_corpus(100_000);
 
-    let mut out = vec![0u8; get_maximum_output_size(large_in.len())];
+    let mut out = vec![0u8; max_compressed_size(large_in.len())];
 
     let n1 = compress_into_with_table(&small_in, &mut out, &mut table).unwrap();
     assert_eq!(decompress(&out[..n1], small_in.len()).unwrap(), small_in);
 
+    // Inherent CompressTable methods (try_compress / try_compress_prepend_size)
+    let c_vec = table.try_compress(&small_in).unwrap();
+    assert_eq!(decompress(&c_vec, small_in.len()).unwrap(), small_in);
+    let cp_vec = table.try_compress_prepend_size(&small_in).unwrap();
+    let mut dec_buf = vec![0u8; small_in.len()];
+    let dlen = decompress_size_prepended_into(&cp_vec, &mut dec_buf).unwrap();
+    assert_eq!(&dec_buf[..dlen], &small_in);
+
     // Upgrades transparently from Small to Large
-    let n2 = compress_into_with_table(&large_in, &mut out, &mut table).unwrap();
+    let n2 = table.compress_into(&large_in, &mut out).unwrap();
     assert_eq!(decompress(&out[..n2], large_in.len()).unwrap(), large_in);
 
     // Reuse upgraded table for another input
     let n3 = compress_into_with_table(&small_in, &mut out, &mut table).unwrap();
     assert_eq!(decompress(&out[..n3], small_in.len()).unwrap(), small_in);
 
-    // Too-small output returns OutputTooSmall
+    // Too-small output returns OutputTooSmall with expected & actual sizes
     let mut tiny = [0u8; 4];
     assert_eq!(
         compress_into(&small_in, &mut tiny),
-        Err(CompressError::OutputTooSmall)
+        Err(CompressError::OutputTooSmall {
+            expected: max_compressed_size(small_in.len()),
+            actual: 4,
+        })
     );
     assert_eq!(try_compress(&small_in).unwrap(), compress(&small_in));
     assert_eq!(
@@ -568,7 +582,7 @@ fn dict_interop_with_lz4_flex() {
         input
     );
 
-    let mut out = vec![0u8; get_maximum_output_size(input.len())];
+    let mut out = vec![0u8; max_compressed_size(input.len())];
     let n = compress_into_with_dict(&input, &mut out, &dict).unwrap();
     let mut dec = vec![0u8; input.len()];
     let dlen = decompress_into_with_dict(&out[..n], &mut dec, &dict).unwrap();

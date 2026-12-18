@@ -80,11 +80,13 @@ fn count_same_bytes(input: &[u8], cur: &mut usize, source: &[u8], candidate: usi
 
     #[cold]
     fn count_same_bytes_tail(a: &[u8], b: &[u8], offset: usize) -> usize {
-        a.iter()
-            .zip(b)
-            .skip(offset)
-            .take_while(|(a, b)| a == b)
-            .count()
+        let mut count = 0;
+        let (a_tail, b_tail) = (&a[offset..], &b[offset..]);
+        let len = a_tail.len().min(b_tail.len());
+        while count < len && a_tail[count] == b_tail[count] {
+            count += 1;
+        }
+        count
     }
     num += count_same_bytes_tail(cur_slice, cand_slice, num);
 
@@ -157,9 +159,13 @@ pub(crate) fn compress_internal<T: HashTable, const USE_DICT: bool>(
     }
 
     let block_len = input.len() - input_pos;
-    let max_out = checked_maximum_output_size(block_len).ok_or(CompressError::InputTooLarge)?;
-    if output.capacity() - output.pos() < max_out {
-        return Err(CompressError::OutputTooSmall);
+    let max_out = checked_max_compressed_size(block_len).ok_or(CompressError::InputTooLarge)?;
+    let avail = output.capacity() - output.pos();
+    if avail < max_out {
+        return Err(CompressError::OutputTooSmall {
+            expected: max_out,
+            actual: avail,
+        });
     }
 
     let output_start_pos = output.pos();
@@ -323,7 +329,7 @@ fn init_dict<T: HashTable>(dict: &mut T, dict_data: &[u8]) {
 ///
 /// Matches the LZ4 reference `LZ4_COMPRESSBOUND(isize) = isize + (isize / 255) + 16`.
 #[inline]
-pub const fn checked_maximum_output_size(input_len: usize) -> Option<usize> {
+pub const fn checked_max_compressed_size(input_len: usize) -> Option<usize> {
     if input_len > MAX_INPUT_SIZE {
         return None;
     }
@@ -333,20 +339,22 @@ pub const fn checked_maximum_output_size(input_len: usize) -> Option<usize> {
     }
 }
 
-/// Returns the maximum output size of the compressed LZ4 block data for an
-/// input of `input_len` bytes (`input_len + input_len / 255 + 16`, saturating
-/// on overflow).
+/// Returns the worst-case compressed size of an LZ4 block for an input of
+/// `input_len` bytes (`input_len + input_len / 255 + 16`, saturating on
+/// overflow).
 ///
 /// Matches the reference C `LZ4_compressBound` formula so caller buffers sized
-/// for `liblz4` are always accepted by [`compress_into`].
+/// for `liblz4` are always accepted by [`compress_into`]. Use
+/// [`checked_max_compressed_size`] to detect inputs larger than
+/// [`MAX_INPUT_SIZE`].
 #[inline]
-pub const fn get_maximum_output_size(input_len: usize) -> usize {
+pub const fn max_compressed_size(input_len: usize) -> usize {
     input_len.saturating_add(input_len / 255).saturating_add(16)
 }
 
 /// Compresses all bytes of `input` into `output`.
 ///
-/// `output` should have length at least [`get_maximum_output_size`]`(input.len())`.
+/// `output` must have length at least [`max_compressed_size`]`(input.len())`.
 /// Returns the number of compressed bytes written into `output`.
 #[inline]
 pub fn compress_into(input: &[u8], output: &mut [u8]) -> Result<usize, CompressError> {
@@ -355,7 +363,7 @@ pub fn compress_into(input: &[u8], output: &mut [u8]) -> Result<usize, CompressE
 
 /// Compresses all bytes of `input` into `output` using an external dictionary.
 ///
-/// `output` should have length at least [`get_maximum_output_size`]`(input.len())`.
+/// `output` must have length at least [`max_compressed_size`]`(input.len())`.
 /// Returns the number of compressed bytes written into `output`.
 #[inline]
 pub fn compress_into_with_dict(
@@ -384,7 +392,7 @@ fn try_compress_into_vec_with_dict<const USE_DICT: bool>(
     } else {
         0
     };
-    let max_block = checked_maximum_output_size(input.len()).ok_or(CompressError::InputTooLarge)?;
+    let max_block = checked_max_compressed_size(input.len()).ok_or(CompressError::InputTooLarge)?;
     let max_compressed_size = max_block
         .checked_add(prepend_len)
         .ok_or(CompressError::InputTooLarge)?;
@@ -468,7 +476,7 @@ pub fn try_compress_prepend_size_with_dict(
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress_prepend_size(input: &[u8]) -> Vec<u8> {
-    try_compress_prepend_size(input).expect("zenlz block compression failed")
+    try_compress_prepend_size(input).expect("zenlz4 block compression failed")
 }
 
 /// Compresses all bytes of `input` into a raw LZ4 block.
@@ -480,7 +488,7 @@ pub fn compress_prepend_size(input: &[u8]) -> Vec<u8> {
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress(input: &[u8]) -> Vec<u8> {
-    try_compress(input).expect("zenlz block compression failed")
+    try_compress(input).expect("zenlz4 block compression failed")
 }
 
 /// Compresses all bytes of `input` with an external dictionary.
@@ -492,7 +500,7 @@ pub fn compress(input: &[u8]) -> Vec<u8> {
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress_with_dict(input: &[u8], ext_dict: &[u8]) -> Vec<u8> {
-    try_compress_with_dict(input, ext_dict).expect("zenlz block compression failed")
+    try_compress_with_dict(input, ext_dict).expect("zenlz4 block compression failed")
 }
 
 /// Compresses all bytes of `input` with an external dictionary, prepending the
@@ -505,7 +513,7 @@ pub fn compress_with_dict(input: &[u8], ext_dict: &[u8]) -> Vec<u8> {
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 #[inline]
 pub fn compress_prepend_size_with_dict(input: &[u8], ext_dict: &[u8]) -> Vec<u8> {
-    try_compress_prepend_size_with_dict(input, ext_dict).expect("zenlz block compression failed")
+    try_compress_prepend_size_with_dict(input, ext_dict).expect("zenlz4 block compression failed")
 }
 
 #[derive(Debug)]
@@ -517,19 +525,23 @@ enum CompressTableInner {
 
 /// A reusable compression hash table that avoids re-allocating on every call.
 ///
-/// Useful when compressing many inputs in a loop or in heapless `no_std`
-/// contexts. Construct with [`CompressTable::small`], [`CompressTable::large`],
-/// or [`CompressTable::default`], and pass to [`compress_into_with_table`].
+/// Table state is automatically cleared before every compression call, so
+/// reusing a table across unrelated or untrusted inputs never leaks prior data.
+///
+/// Construct with [`CompressTable::small`] (8 KiB, 16-bit entries for inputs
+/// `< 64 KiB`, also used by `Default`), [`CompressTable::large`] (16 KiB,
+/// 32-bit entries for any input up to [`MAX_INPUT_SIZE`]), or their fallible
+/// `try_*` counterparts.
 ///
 /// # Example
 /// ```
-/// use zenlz::block::{CompressTable, compress_into_with_table, get_maximum_output_size};
+/// use zenlz4::block::{CompressTable, max_compressed_size};
 ///
 /// let mut table = CompressTable::default();
 /// let input = b"hello world, hello world, hello!";
 /// let mut output = [0u8; 64];
-/// assert!(get_maximum_output_size(input.len()) <= output.len());
-/// let compressed_len = compress_into_with_table(input, &mut output, &mut table).unwrap();
+/// assert!(max_compressed_size(input.len()) <= output.len());
+/// let compressed_len = table.compress_into(input, &mut output).unwrap();
 /// assert!(compressed_len > 0);
 /// ```
 #[derive(Debug)]
@@ -599,6 +611,74 @@ impl CompressTable {
                 HashTable4K::try_new().map_err(|_| CompressError::AllocationFailed)?,
             ),
         })
+    }
+
+    /// Compresses `input` into `output`, reusing this hash table (cleared before use).
+    ///
+    /// Equivalent to [`compress_into_with_table`]`(input, output, self)`.
+    #[inline]
+    pub fn compress_into(
+        &mut self,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<usize, CompressError> {
+        compress_into_with_table(input, output, self)
+    }
+
+    /// Fallibly compresses `input` into a new `Vec<u8>`, reusing this hash table.
+    #[cfg(feature = "alloc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+    #[inline]
+    pub fn try_compress(&mut self, input: &[u8]) -> Result<Vec<u8>, CompressError> {
+        self.try_compress_vec_inner(input, false)
+    }
+
+    /// Fallibly compresses `input` into a new `Vec<u8>` with a 4-byte
+    /// little-endian uncompressed size prefix, reusing this hash table.
+    #[cfg(feature = "alloc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+    #[inline]
+    pub fn try_compress_prepend_size(&mut self, input: &[u8]) -> Result<Vec<u8>, CompressError> {
+        self.try_compress_vec_inner(input, true)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn try_compress_vec_inner(
+        &mut self,
+        input: &[u8],
+        prepend_size: bool,
+    ) -> Result<Vec<u8>, CompressError> {
+        let prepend_len = if prepend_size {
+            if u32::try_from(input.len()).is_err() {
+                return Err(CompressError::InputTooLarge);
+            }
+            4
+        } else {
+            0
+        };
+        let max_block =
+            checked_max_compressed_size(input.len()).ok_or(CompressError::InputTooLarge)?;
+        let max_compressed = max_block
+            .checked_add(prepend_len)
+            .ok_or(CompressError::InputTooLarge)?;
+
+        let mut compressed = Vec::new();
+        compressed
+            .try_reserve_exact(max_compressed)
+            .map_err(|_| CompressError::AllocationFailed)?;
+        compressed.resize(max_compressed, 0);
+
+        let out = if prepend_size {
+            compressed[..4].copy_from_slice(&(input.len() as u32).to_le_bytes());
+            &mut compressed[4..]
+        } else {
+            &mut compressed[..]
+        };
+
+        let compressed_len = compress_into_with_table(input, out, self)?;
+        compressed.truncate(prepend_len + compressed_len);
+        compressed.shrink_to_fit();
+        Ok(compressed)
     }
 }
 
@@ -702,7 +782,7 @@ mod tests {
         let input = [0u8; 13];
         for dict_len in 0..MINMATCH {
             let dict = vec![0u8; dict_len];
-            let mut output = vec![0u8; get_maximum_output_size(input.len())];
+            let mut output = vec![0u8; max_compressed_size(input.len())];
             let compressed_len = compress_into_with_dict(&input, &mut output, &dict).unwrap();
 
             let mut uncompressed = vec![0u8; input.len()];
@@ -736,10 +816,10 @@ mod tests {
     }
 
     #[test]
-    fn test_checked_maximum_output_size() {
-        assert_eq!(checked_maximum_output_size(0), Some(16));
-        assert_eq!(checked_maximum_output_size(255), Some(255 + 1 + 16));
-        assert_eq!(checked_maximum_output_size(MAX_INPUT_SIZE + 1), None);
-        assert_eq!(checked_maximum_output_size(usize::MAX), None);
+    fn test_checked_max_compressed_size() {
+        assert_eq!(checked_max_compressed_size(0), Some(16));
+        assert_eq!(checked_max_compressed_size(255), Some(255 + 1 + 16));
+        assert_eq!(checked_max_compressed_size(MAX_INPUT_SIZE + 1), None);
+        assert_eq!(checked_max_compressed_size(usize::MAX), None);
     }
 }

@@ -15,9 +15,15 @@ use crate::xxhash32::XxHash32;
 /// A streaming `std::io::Read` and `std::io::BufRead` decompressor for the LZ4
 /// frame format (including legacy frames).
 ///
-/// For untrusted inputs, configure resource limits with
+/// By default a streaming `FrameDecoder` places no upper bound on total
+/// output length so arbitrarily large files can be streamed. For untrusted
+/// inputs, configure limits with
 /// [`with_max_output_size`](Self::with_max_output_size) and
-/// [`with_max_block_size`](Self::with_max_block_size).
+/// [`with_max_block_size`](Self::with_max_block_size), or use the bounded
+/// one-shot [`decompress_with_limit`](super::decompress_with_limit).
+///
+/// On concatenated streams, `read` returns `Ok(0)` at the end of each frame;
+/// calling `read` again automatically begins decoding the next frame.
 pub struct FrameDecoder<R: io::Read> {
     r: R,
     current_frame_info: Option<FrameInfo>,
@@ -268,7 +274,7 @@ impl<R: io::Read> FrameDecoder<R> {
             BlockInfo::Compressed(len) => {
                 let len = len as usize;
                 let max_comp_len = if is_legacy {
-                    crate::block::get_maximum_output_size(max_block_size)
+                    crate::block::max_compressed_size(max_block_size)
                 } else {
                     max_block_size
                 };
