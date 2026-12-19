@@ -10,7 +10,7 @@
 ## summary
 #
 #   inherent methods                            3
-#   trait roster entries (type × trait)         4
+#   trait roster entries (type × trait)         5
 #
 # per-module pub lines:
 #   block                             2
@@ -22,9 +22,10 @@ pub fn block::CompressError::assert_fields_are_eq(&self)
 pub fn block::DecompressError::assert_fields_are_eq(&self)
 pub fn frame::FrameInfo::assert_fields_are_eq(&self)
 
-## trait impls (4 types)
+## trait impls (5 types)
 
 block::CompressError: TrivialClone
 block::DecompressError: TrivialClone
 frame::BlockMode: TrivialClone
 frame::BlockSize: TrivialClone
+frame::DecodeStatus: TrivialClone

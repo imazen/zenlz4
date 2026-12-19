@@ -1,0 +1,17 @@
+group,payload_bytes,zenlz4_gibps,lz4_flex_0_14_safe_gibps,lz4_flex_0_14_unsafe_gibps,liblz4_c_gibps
+block_compress_source,191196,1.407,1.190,1.200,1.760
+block_compress_json_64k,65536,3.426,3.421,3.410,3.240
+block_compress_json_1m,1048576,2.233,2.219,2.208,2.437
+block_compress_screen_720p,3686400,4.248,4.247,4.374,4.351
+block_decompress_source,191196,7.803,6.877,6.919,8.086
+block_decompress_json_64k,65536,11.910,10.735,10.787,13.463
+block_decompress_json_1m,1048576,8.288,6.606,6.507,11.318
+block_decompress_screen_720p,3686400,8.370,7.101,6.676,10.415
+frame_compress_source,191196,1.082,0.977,0.999,1.202
+frame_compress_json_64k,65536,2.420,2.408,2.401,1.881
+frame_compress_json_1m,1048576,1.745,1.725,1.727,1.538
+frame_compress_screen_720p,3686400,2.783,2.772,2.792,2.113
+frame_decompress_source,191196,4.058,3.712,3.753,2.653
+frame_decompress_json_64k,65536,4.958,4.687,4.681,3.118
+frame_decompress_json_1m,1048576,4.039,3.632,3.557,2.880
+frame_decompress_screen_720p,3686400,2.537,1.247,1.201,2.779

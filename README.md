@@ -17,7 +17,7 @@ An unconditionally safe (`#![forbid(unsafe_code)]`), zero-dependency pure Rust L
 `no_std` (heapless) · `#![forbid(unsafe_code)]` · 0 production dependencies · MSRV 1.85 · MIT
 
 - **Zero `unsafe`, zero production deps:** `#![forbid(unsafe_code)]` cannot be lifted by any Cargo feature, and LZ4 frame checksums use an internal pure-safe `xxhash32` rather than pulling in external crates with `unsafe` (`cargo tree -e normal` contains only `zenlz4`).
-- **Hardened for untrusted inputs:** Fallible allocations (`try_reserve_exact`), a 1 GiB default cap on `decompress_frame` (`decompress_frame_with_limit` / `FrameDecoder::with_max_output_size` / `with_max_block_size`), a mathematical `255×` expansion cap on initial block decode allocation, and strict rejection of truncated standard frames.
+- **Hardened for untrusted inputs:** Fallible allocations (`try_reserve_exact`), a 1 GiB default cap on one-shot `decompress_frame` (`decompress_frame_with_limit`, plus opt-in `StreamDecoder` / `FrameDecoder` `with_max_output_size` and `with_max_block_size`), initial block decode allocation bounded by LZ4's provable `255×` wire-format ceiling (so valid high-ratio inputs like whitespace-heavy logs never fail, while forged size headers cannot OOM), and strict rejection of truncated standard frames.
 - **Fast & compact:** Full LZ4 block, dictionary, standard frame, and legacy frame interoperability verified bidirectionally against C `liblz4` (`lzzzz`) and `lz4_flex`; heapless block decoder links to **1.9 KiB** (`980 B` gzipped) on `wasm32` and **2.6 KiB** (`1.38 KiB` gzipped) on `wasm32 +simd128`.
 
 Forked from Pascal Seitz's excellent [`lz4_flex`](https://github.com/PSeitz/lz4_flex) (`main` `e2e2e51`, post-`0.14.2` including the safe block decoder optimization from PR #265), with gratitude to Pascal Seitz, Arthur Silva, ticki, and the `lz4_flex` contributors.
@@ -71,14 +71,14 @@ assert_eq!(decompress(&compressed, payload.len())?, payload);
 
 - **LZ4 frame dictionary IDs** (`FLG.DictID`): frames declaring an external dictionary ID return `frame::Error::DictionaryNotSupported`. Raw block dictionaries (`block::compress_with_dict` / `decompress_with_dict`) are supported.
 - **LZ4-HC (high-compression) encoding:** `zenlz4` implements standard fast LZ4 encoding; it decodes LZ4-HC blocks and frames produced by `liblz4` seamlessly.
-- **`no_std` frame streaming:** the `frame` module implements `std::io::{Read, BufRead, Write}` and requires `std`. The `block` module supports `no_std` both with and without `alloc`.
+- **Heapless LZ4 frames:** the `frame` module works in `no_std + alloc` (sans-I/O `StreamEncoder` / `StreamDecoder` and one-shot `compress_frame` / `decompress_frame`), while `FrameEncoder` / `FrameDecoder` (`std::io`) require `std`. For heapless `no_std` (no allocator), use `block`.
 
 ## Feature flags
 
 | Feature | Default | Implies | Description |
 |---|---:|---|---|
-| `frame` | yes | `std` | LZ4 frame format (`FrameEncoder`, `FrameDecoder`, one-shot frame helpers) |
-| `std` | yes | `alloc` | Standard library support (`std::io`, `std::error::Error`) |
+| `frame` | yes | `alloc` | Sans-I/O LZ4 frame format (`StreamEncoder`, `StreamDecoder`, one-shot frame helpers, `no_std + alloc`) |
+| `std` | yes | `alloc` | `std::io` frame adapters (`FrameEncoder`, `FrameDecoder`, `AutoFinishEncoder`) and `std::io::Error` conversions |
 | `alloc` | yes | — | Allocating block APIs (`compress`, `try_compress`, `decompress`, `CompressTable::try_compress`) |
 | `enough` | no | — | Cooperative cancellation (`*_with_stop`, `FrameEncoder::with_stop`, `FrameDecoder::with_stop`) via [`enough`](https://crates.io/crates/enough) (0 deps, heapless `no_std`, MSRV 1.85) |
 | `how-far` | no | `alloc`, `enough` | Cooperative cancellation + uncompressed-byte progress reporting (`*_with_pulse`, `FrameEncoder::with_pulse`, `FrameDecoder::with_pulse`) via [`how-far`](https://crates.io/crates/how-far) (MSRV 1.88) |
@@ -88,13 +88,38 @@ For heapless `no_std` (embedded or minimal WebAssembly), set `default-features =
 <!-- crates.io:skip-start -->
 ## Benchmarks
 
-`zenlz4` ships a [`zenbench`](https://github.com/imazen/zenbench) suite comparing block and frame throughput against [`lz4_flex`](https://crates.io/crates/lz4_flex) (`0.14.2`, safe mode) and C `liblz4` ([`lzzzz`](https://crates.io/crates/lzzzz) `2.0.0`):
+`zenlz4` ships an interleaved paired [`zenbench`](https://github.com/imazen/zenbench) suite comparing block and frame throughput against [`lz4_flex`](https://crates.io/crates/lz4_flex) (`0.14.2`, safe and unsafe modes) and C `liblz4` ([`lzzzz`](https://crates.io/crates/lzzzz) `2.0.0`) across four workloads: Rust source (`187 KiB`), structured JSON logs (`64 KiB` and `1 MiB`), and a `1280×720` RGBA desktop screen capture (`3.5 MiB`):
 
 ```sh
 cargo bench --bench throughput
 ```
 
-On Linux x86_64 (`rustc 1.99.1`), `zenlz4` matches or exceeds `lz4_flex 0.14.2` safe mode across all 12 block/frame benchmarks (+9–24% faster block decompression, +3–7% faster frame decompression) and beats C `liblz4` across all 6 frame benchmarks (+14–55% on 64 KiB and 1 MiB JSON payloads, reaching 3.82 GiB/s on 1 MiB frame decode and 11.7 GiB/s on 64 KiB block decode).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bench-frame-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/bench-frame-light.svg">
+  <img alt="LZ4 Frame Throughput chart comparing zenlz4, lz4_flex 0.14 safe/unsafe, and C liblz4" src="assets/bench-frame-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/bench-block-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/bench-block-light.svg">
+  <img alt="LZ4 Block Throughput chart comparing zenlz4, lz4_flex 0.14 safe/unsafe, and C liblz4" src="assets/bench-block-light.svg">
+</picture>
+
+Median throughput on AMD Ryzen 9 7900X (Linux x86_64, `rustc 1.99.1`, `zenbench`, full table in [`benchmarks/baseline.csv`](benchmarks/baseline.csv)):
+
+| Workload | Op | `zenlz4` (safe) | `lz4_flex` safe | `lz4_flex` unsafe | C `liblz4` |
+|---|---|---:|---:|---:|---:|
+| Rust source (187 KiB) | Frame enc / dec | **1.08** / **4.06** GiB/s | 0.98 / 3.71 | 1.00 / 3.75 | 1.20 / 2.65 |
+| JSON logs (64 KiB) | Frame enc / dec | **2.42** / **4.96** GiB/s | 2.41 / 4.69 | 2.40 / 4.68 | 1.88 / 3.12 |
+| JSON logs (1 MiB) | Frame enc / dec | **1.74** / **4.04** GiB/s | 1.73 / 3.63 | 1.73 / 3.56 | 1.54 / 2.88 |
+| Screen 720p RGBA (3.5 MiB) | Frame enc / dec | **2.78** / **2.54** GiB/s | 2.77 / 1.25 | 2.79 / 1.20 | 2.11 / 2.78 |
+| Rust source (187 KiB) | Block enc / dec | **1.41** / **7.80** GiB/s | 1.19 / 6.88 | 1.20 / 6.92 | 1.76 / 8.09 |
+| JSON logs (64 KiB) | Block enc / dec | **3.43** / **11.91** GiB/s | 3.42 / 10.74 | 3.41 / 10.79 | 3.24 / 13.46 |
+| JSON logs (1 MiB) | Block enc / dec | **2.23** / **8.29** GiB/s | 2.22 / 6.61 | 2.21 / 6.51 | 2.44 / 11.32 |
+| Screen 720p RGBA (3.5 MiB) | Block enc / dec | **4.25** / **8.37** GiB/s | 4.25 / 7.10 | 4.37 / 6.68 | 4.35 / 10.41 |
+
+With `#![forbid(unsafe_code)]`, `zenlz4` beats both safe and unsafe `lz4_flex 0.14.2` across every decompression workload — including **+18–27%** on 1 MiB / 720p screen block decode and **2.0–2.1×** on 720p screen frame decode — and beats C `liblz4` across 7 of 8 frame benchmarks.
 <!-- crates.io:skip-end -->
 
 ## Minimum supported Rust version

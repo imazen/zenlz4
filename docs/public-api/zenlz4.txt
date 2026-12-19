@@ -6,28 +6,28 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenlz4.txt 147 lines (supported surface) | zenlz4.features.txt 30 added (features: alloc,enough,frame,how-far,std) | zenlz4.internal.txt 7 lines (7 hidden + 0 excluded-feature)
+# files: zenlz4.txt 176 lines (supported surface) | zenlz4.features.txt 38 added (features: alloc,enough,frame,how-far,std) | zenlz4.internal.txt 8 lines (8 hidden + 0 excluded-feature)
 # arch-unique surface: (none — portable on every target)
 
 ## summary
 #
 #   pub modules                                 3
-#   pub types (struct/enum/trait/alias)        10
+#   pub types (struct/enum/trait/alias)        13
 #   pub consts/statics                         12
 #   free functions                             29
-#   inherent methods                           29
+#   inherent methods                           48
 #   struct fields                              11
-#   enum variants                              37
-#   trait roster entries (type × trait)        46
-#   auto-trait-complete types                   6
+#   enum variants                              41
+#   trait roster entries (type × trait)        57
+#   auto-trait-complete types                   9
 #   auto-trait exceptions                       4
 #
 # per-module pub lines:
 #   (root)                           17
 #   block                            49
-#   frame                            65
+#   frame                            91
 
-## items (131 lines)
+## items (157 lines)
 
 pub mod zenlz4
 pub mod block
@@ -94,6 +94,10 @@ pub frame::BlockSize::Max4MB
 pub frame::BlockSize::Max64KB
 #[non_exhaustive] pub frame::BlockSize::Max8MB
 pub const fn frame::BlockSize::max_bytes(&self) -> core::option::Option<usize>
+#[non_exhaustive] pub enum frame::DecodeStatus
+pub frame::DecodeStatus::FrameEnd
+pub frame::DecodeStatus::HasOutput
+pub frame::DecodeStatus::NeedInput
 #[non_exhaustive] pub enum frame::Error
 pub frame::Error::AllocationFailed
 pub frame::Error::BlockChecksumError
@@ -115,6 +119,7 @@ pub frame::Error::OutputTooLarge
 pub frame::Error::OutputTooLarge::max: u64
 pub frame::Error::ReservedBitsSet
 pub frame::Error::SkippableFrame(u32)
+pub frame::Error::UnexpectedEof
 pub frame::Error::UnsupportedBlockSize(u8)
 pub frame::Error::UnsupportedVersion(u8)
 pub frame::Error::WrongMagicNumber
@@ -151,6 +156,27 @@ pub fn frame::FrameInfo::with_block_mode(self, frame::BlockMode) -> Self
 pub fn frame::FrameInfo::with_block_size(self, frame::BlockSize) -> Self
 pub fn frame::FrameInfo::with_content_checksum(self, bool) -> Self
 pub fn frame::FrameInfo::with_content_size(self, core::option::Option<u64>) -> Self
+pub struct frame::StreamDecoder
+pub fn frame::StreamDecoder::consume_output(&mut self, usize)
+pub fn frame::StreamDecoder::decode(&mut self, &[u8]) -> core::result::Result<(usize, frame::DecodeStatus), frame::Error>
+pub fn frame::StreamDecoder::drain_output(&mut self, &mut [u8]) -> usize
+pub fn frame::StreamDecoder::finish(&mut self) -> core::result::Result<(), frame::Error>
+pub fn frame::StreamDecoder::frame_info(&self) -> core::option::Option<&frame::FrameInfo>
+pub fn frame::StreamDecoder::new() -> Self
+pub fn frame::StreamDecoder::next_input_len(&self) -> usize
+pub fn frame::StreamDecoder::output(&self) -> &[u8]
+pub fn frame::StreamDecoder::with_max_block_size(self, frame::BlockSize) -> Self
+pub fn frame::StreamDecoder::with_max_output_size(self, u64) -> Self
+pub struct frame::StreamEncoder
+pub fn frame::StreamEncoder::consume(&mut self, usize)
+pub fn frame::StreamEncoder::drain_into(&mut self, &mut [u8]) -> usize
+pub fn frame::StreamEncoder::finish(&mut self) -> core::result::Result<bool, frame::Error>
+pub fn frame::StreamEncoder::flush(&mut self) -> core::result::Result<bool, frame::Error>
+pub fn frame::StreamEncoder::frame_info(&self) -> &frame::FrameInfo
+pub fn frame::StreamEncoder::new() -> Self
+pub fn frame::StreamEncoder::pending(&self) -> &[u8]
+pub fn frame::StreamEncoder::with_info(frame::FrameInfo) -> Self
+pub fn frame::StreamEncoder::write(&mut self, &[u8]) -> core::result::Result<usize, frame::Error>
 pub const frame::DEFAULT_MAX_FRAME_DECOMPRESS_SIZE: usize
 pub fn frame::compress(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
 pub fn frame::compress_with_info(&[u8], frame::FrameInfo) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
@@ -161,7 +187,7 @@ pub fn compress_frame_with_info(&[u8], frame::FrameInfo) -> core::result::Result
 pub fn decompress_frame(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
 pub fn decompress_frame_with_limit(&[u8], usize) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
 
-## trait impls (11 types)
+## trait impls (14 types)
 
 block::CompressError: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 block::CompressTable: Debug, Default
@@ -170,14 +196,17 @@ core::io::error::Error: From<frame::Error>
 frame::AutoFinishEncoder<W>: Debug, Drop, Write
 frame::BlockMode: Clone, Copy, Debug, Default, Eq, PartialEq
 frame::BlockSize: Clone, Copy, Debug, Default, Eq, PartialEq
-frame::Error: Debug, Display, Error, From<core::io::error::Error>
+frame::DecodeStatus: Clone, Copy, Debug, Eq, PartialEq
+frame::Error: Debug, Display, Error, From<block::CompressError>, From<block::DecompressError>, From<core::io::error::Error>
 frame::FrameDecoder<R>: BufRead, Debug, Read
 frame::FrameEncoder<W>: Debug, Write
 frame::FrameInfo: Clone, Debug, Default, Eq, PartialEq
+frame::StreamDecoder: Debug, Default
+frame::StreamEncoder: Debug, Default
 
 ## auto traits
 
-6 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+9 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 frame::AutoFinishEncoder<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 frame::Error: !RefUnwindSafe !UnwindSafe
 frame::FrameDecoder<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

@@ -189,6 +189,7 @@ impl XxHash32 {
 #[cfg(test)]
 mod tests {
     use super::XxHash32;
+    use alloc::vec::Vec;
     use core::hash::Hasher as _;
 
     #[test]

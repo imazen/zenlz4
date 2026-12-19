@@ -10,7 +10,7 @@
 ## summary
 #
 #   free functions                             16
-#   inherent methods                            4
+#   inherent methods                           12
 #   enum variants                               3
 #   trait roster entries (type × trait)         6
 #   auto-trait exceptions                       3
@@ -18,9 +18,9 @@
 # per-module pub lines:
 #   (root)                            4
 #   block                            10
-#   frame                             9
+#   frame                            17
 
-## items (23 lines)
+## items (31 lines)
 
 pub block::CompressError::Stopped(enough::reason::StopReason)
 pub block::DecompressError::Stopped(enough::reason::StopReason)
@@ -37,6 +37,14 @@ pub fn frame::FrameDecoder<R>::with_pulse(self, impl how_far::pulse::Pulse + 'st
 pub fn frame::FrameDecoder<R>::with_stop(self, impl enough::Stop + 'static) -> Self
 pub fn frame::FrameEncoder<W>::with_pulse(self, impl how_far::pulse::Pulse + 'static) -> Self
 pub fn frame::FrameEncoder<W>::with_stop(self, impl enough::Stop + 'static) -> Self
+pub fn frame::StreamDecoder::decode_with_pulse(&mut self, &[u8], &dyn how_far::pulse::Pulse) -> core::result::Result<(usize, frame::DecodeStatus), frame::Error>
+pub fn frame::StreamDecoder::decode_with_stop(&mut self, &[u8], &dyn enough::Stop) -> core::result::Result<(usize, frame::DecodeStatus), frame::Error>
+pub fn frame::StreamEncoder::finish_with_pulse(&mut self, &dyn how_far::pulse::Pulse) -> core::result::Result<bool, frame::Error>
+pub fn frame::StreamEncoder::finish_with_stop(&mut self, &dyn enough::Stop) -> core::result::Result<bool, frame::Error>
+pub fn frame::StreamEncoder::flush_with_pulse(&mut self, &dyn how_far::pulse::Pulse) -> core::result::Result<bool, frame::Error>
+pub fn frame::StreamEncoder::flush_with_stop(&mut self, &dyn enough::Stop) -> core::result::Result<bool, frame::Error>
+pub fn frame::StreamEncoder::write_with_pulse(&mut self, &[u8], &dyn how_far::pulse::Pulse) -> core::result::Result<usize, frame::Error>
+pub fn frame::StreamEncoder::write_with_stop(&mut self, &[u8], &dyn enough::Stop) -> core::result::Result<usize, frame::Error>
 pub fn frame::compress_with_pulse(&[u8], frame::FrameInfo, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
 pub fn frame::compress_with_stop(&[u8], frame::FrameInfo, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
 pub fn frame::decompress_with_limit_and_pulse(&[u8], usize, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>

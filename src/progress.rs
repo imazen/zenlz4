@@ -141,7 +141,7 @@ impl<'a> Progress<'a> {
 
 /// Owned cancellation/progress slot stored inside streaming `FrameEncoder` and
 /// `FrameDecoder` (zero-sized when `enough` is disabled).
-#[cfg(feature = "frame")]
+#[cfg(all(feature = "frame", feature = "std"))]
 #[derive(Default)]
 pub(crate) struct OwnedProgress {
     #[cfg(feature = "enough")]
@@ -150,7 +150,7 @@ pub(crate) struct OwnedProgress {
     pulse: Option<alloc::boxed::Box<dyn how_far::Pulse + Send + Sync>>,
 }
 
-#[cfg(feature = "frame")]
+#[cfg(all(feature = "frame", feature = "std"))]
 impl OwnedProgress {
     #[inline(always)]
     pub(crate) const fn none() -> Self {

@@ -1,7 +1,8 @@
+use core::ops::RangeInclusive;
+
 use crate::xxhash32::XxHash32;
 
 use super::Error;
-use std::io::{self, Read, Write};
 
 const FLG_RESERVED_MASK: u8 = 0b0000_0010;
 const FLG_VERSION_MASK: u8 = 0b1100_0000;
@@ -21,7 +22,14 @@ const BLOCK_UNCOMPRESSED_SIZE_BIT: u32 = 0x8000_0000;
 
 const LZ4F_MAGIC_NUMBER: u32 = 0x184D_2204;
 pub(crate) const LZ4F_LEGACY_MAGIC_NUMBER: u32 = 0x184C_2102;
-const LZ4F_SKIPPABLE_MAGIC_RANGE: std::ops::RangeInclusive<u32> = 0x184D_2A50..=0x184D_2A5F;
+const LZ4F_SKIPPABLE_MAGIC_RANGE: RangeInclusive<u32> = 0x184D_2A50..=0x184D_2A5F;
+
+#[inline]
+fn take_array<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], Error> {
+    let (&arr, rest) = input.split_first_chunk::<N>().ok_or(Error::UnexpectedEof)?;
+    *input = rest;
+    Ok(arr)
+}
 
 pub(crate) const MAGIC_NUMBER_SIZE: usize = 4;
 pub(crate) const MIN_FRAME_INFO_SIZE: usize = 7;
@@ -252,7 +260,7 @@ impl FrameInfo {
 
         let write_size = self.write_size();
         if output.len() < write_size {
-            return Err(Error::IoError(io::ErrorKind::UnexpectedEof.into()));
+            return Err(Error::UnexpectedEof);
         }
         let mut buffer = [0u8; MAX_FRAME_INFO_SIZE];
         assert!(write_size <= buffer.len());
@@ -293,11 +301,7 @@ impl FrameInfo {
     pub(crate) fn read(mut input: &[u8]) -> Result<FrameInfo, Error> {
         let original_input = input;
 
-        let magic_num = {
-            let mut buffer = [0u8; 4];
-            input.read_exact(&mut buffer)?;
-            u32::from_le_bytes(buffer)
-        };
+        let magic_num = u32::from_le_bytes(take_array::<4>(&mut input)?);
         if magic_num == LZ4F_LEGACY_MAGIC_NUMBER {
             return Ok(FrameInfo {
                 content_size: None,
@@ -310,20 +314,14 @@ impl FrameInfo {
             });
         }
         if LZ4F_SKIPPABLE_MAGIC_RANGE.contains(&magic_num) {
-            let mut buffer = [0u8; 4];
-            input.read_exact(&mut buffer)?;
-            let user_data_len = u32::from_le_bytes(buffer);
+            let user_data_len = u32::from_le_bytes(take_array::<4>(&mut input)?);
             return Err(Error::SkippableFrame(user_data_len));
         }
         if magic_num != LZ4F_MAGIC_NUMBER {
             return Err(Error::WrongMagicNumber);
         }
 
-        let [flg_byte, bd_byte] = {
-            let mut buffer = [0u8, 0];
-            input.read_exact(&mut buffer)?;
-            buffer
-        };
+        let [flg_byte, bd_byte] = take_array::<2>(&mut input)?;
 
         if flg_byte & FLG_VERSION_MASK != FLG_SUPPORTED_VERSION_BITS {
             return Err(Error::UnsupportedVersion(flg_byte & FLG_VERSION_MASK));
@@ -352,23 +350,15 @@ impl FrameInfo {
 
         let mut content_size = None;
         if flg_byte & FLG_CONTENT_SIZE != 0 {
-            let mut buffer = [0u8; 8];
-            input.read_exact(&mut buffer)?;
-            content_size = Some(u64::from_le_bytes(buffer));
+            content_size = Some(u64::from_le_bytes(take_array::<8>(&mut input)?));
         }
 
         let mut dict_id = None;
         if flg_byte & FLG_DICTIONARY_ID != 0 {
-            let mut buffer = [0u8; 4];
-            input.read_exact(&mut buffer)?;
-            dict_id = Some(u32::from_le_bytes(buffer));
+            dict_id = Some(u32::from_le_bytes(take_array::<4>(&mut input)?));
         }
 
-        let expected_checksum = {
-            let mut buffer = [0u8; 1];
-            input.read_exact(&mut buffer)?;
-            buffer[0]
-        };
+        let [expected_checksum] = take_array::<1>(&mut input)?;
         let header_end = original_input.len() - input.len() - 1;
         let header_hash = (XxHash32::oneshot(0, &original_input[4..header_end]) >> 8) as u8;
         if header_hash != expected_checksum {
@@ -396,9 +386,7 @@ pub(crate) enum BlockInfo {
 
 impl BlockInfo {
     pub(crate) fn read(mut input: &[u8]) -> Result<Self, Error> {
-        let mut size_buffer = [0u8; 4];
-        input.read_exact(&mut size_buffer)?;
-        let size = u32::from_le_bytes(size_buffer);
+        let size = u32::from_le_bytes(take_array::<4>(&mut input)?);
         if size == 0 {
             Ok(BlockInfo::EndMark)
         } else if size & BLOCK_UNCOMPRESSED_SIZE_BIT != 0 {
@@ -408,7 +396,7 @@ impl BlockInfo {
         }
     }
 
-    pub(crate) fn write(&self, mut output: &mut [u8]) -> Result<usize, Error> {
+    pub(crate) fn write(&self, output: &mut [u8]) -> Result<usize, Error> {
         let value = match self {
             BlockInfo::Compressed(len) if *len == 0 => return Err(Error::InvalidBlockInfo),
             BlockInfo::Compressed(len) | BlockInfo::Uncompressed(len)
@@ -420,7 +408,10 @@ impl BlockInfo {
             BlockInfo::Uncompressed(len) => *len | BLOCK_UNCOMPRESSED_SIZE_BIT,
             BlockInfo::EndMark => 0,
         };
-        output.write_all(&value.to_le_bytes())?;
+        if output.len() < 4 {
+            return Err(Error::UnexpectedEof);
+        }
+        output[..4].copy_from_slice(&value.to_le_bytes());
         Ok(4)
     }
 }

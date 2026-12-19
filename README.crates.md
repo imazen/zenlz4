@@ -13,7 +13,7 @@ An unconditionally safe (`#![forbid(unsafe_code)]`), zero-dependency pure Rust L
 `no_std` (heapless) · `#![forbid(unsafe_code)]` · 0 production dependencies · MSRV 1.85 · MIT
 
 - **Zero `unsafe`, zero production deps:** `#![forbid(unsafe_code)]` cannot be lifted by any Cargo feature, and LZ4 frame checksums use an internal pure-safe `xxhash32` rather than pulling in external crates with `unsafe` (`cargo tree -e normal` contains only `zenlz4`).
-- **Hardened for untrusted inputs:** Fallible allocations (`try_reserve_exact`), a 1 GiB default cap on `decompress_frame` (`decompress_frame_with_limit` / `FrameDecoder::with_max_output_size` / `with_max_block_size`), a mathematical `255×` expansion cap on initial block decode allocation, and strict rejection of truncated standard frames.
+- **Hardened for untrusted inputs:** Fallible allocations (`try_reserve_exact`), a 1 GiB default cap on one-shot `decompress_frame` (`decompress_frame_with_limit`, plus opt-in `StreamDecoder` / `FrameDecoder` `with_max_output_size` and `with_max_block_size`), initial block decode allocation bounded by LZ4's provable `255×` wire-format ceiling (so valid high-ratio inputs like whitespace-heavy logs never fail, while forged size headers cannot OOM), and strict rejection of truncated standard frames.
 - **Fast & compact:** Full LZ4 block, dictionary, standard frame, and legacy frame interoperability verified bidirectionally against C `liblz4` (`lzzzz`) and `lz4_flex`; heapless block decoder links to **1.9 KiB** (`980 B` gzipped) on `wasm32` and **2.6 KiB** (`1.38 KiB` gzipped) on `wasm32 +simd128`.
 
 Forked from Pascal Seitz's excellent [`lz4_flex`](https://github.com/PSeitz/lz4_flex) (`main` `e2e2e51`, post-`0.14.2` including the safe block decoder optimization from PR #265), with gratitude to Pascal Seitz, Arthur Silva, ticki, and the `lz4_flex` contributors.
@@ -67,14 +67,14 @@ assert_eq!(decompress(&compressed, payload.len())?, payload);
 
 - **LZ4 frame dictionary IDs** (`FLG.DictID`): frames declaring an external dictionary ID return `frame::Error::DictionaryNotSupported`. Raw block dictionaries (`block::compress_with_dict` / `decompress_with_dict`) are supported.
 - **LZ4-HC (high-compression) encoding:** `zenlz4` implements standard fast LZ4 encoding; it decodes LZ4-HC blocks and frames produced by `liblz4` seamlessly.
-- **`no_std` frame streaming:** the `frame` module implements `std::io::{Read, BufRead, Write}` and requires `std`. The `block` module supports `no_std` both with and without `alloc`.
+- **Heapless LZ4 frames:** the `frame` module works in `no_std + alloc` (sans-I/O `StreamEncoder` / `StreamDecoder` and one-shot `compress_frame` / `decompress_frame`), while `FrameEncoder` / `FrameDecoder` (`std::io`) require `std`. For heapless `no_std` (no allocator), use `block`.
 
 ## Feature flags
 
 | Feature | Default | Implies | Description |
 |---|---:|---|---|
-| `frame` | yes | `std` | LZ4 frame format (`FrameEncoder`, `FrameDecoder`, one-shot frame helpers) |
-| `std` | yes | `alloc` | Standard library support (`std::io`, `std::error::Error`) |
+| `frame` | yes | `alloc` | Sans-I/O LZ4 frame format (`StreamEncoder`, `StreamDecoder`, one-shot frame helpers, `no_std + alloc`) |
+| `std` | yes | `alloc` | `std::io` frame adapters (`FrameEncoder`, `FrameDecoder`, `AutoFinishEncoder`) and `std::io::Error` conversions |
 | `alloc` | yes | — | Allocating block APIs (`compress`, `try_compress`, `decompress`, `CompressTable::try_compress`) |
 | `enough` | no | — | Cooperative cancellation (`*_with_stop`, `FrameEncoder::with_stop`, `FrameDecoder::with_stop`) via [`enough`](https://crates.io/crates/enough) (0 deps, heapless `no_std`, MSRV 1.85) |
 | `how-far` | no | `alloc`, `enough` | Cooperative cancellation + uncompressed-byte progress reporting (`*_with_pulse`, `FrameEncoder::with_pulse`, `FrameDecoder::with_pulse`) via [`how-far`](https://crates.io/crates/how-far) (MSRV 1.88) |
