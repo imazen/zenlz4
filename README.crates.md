@@ -1,7 +1,4 @@
-<!-- GENERATED FROM README.md by zenutils gen-readme-crates.sh — DO NOT EDIT. -->
-
 # <img src="https://raw.githubusercontent.com/imazen/zenlz4/main/assets/icon.svg" width="32" height="32" align="absmiddle" alt=""> zenlz4
-
 
 <a href="#license--support">
   <picture>
@@ -79,13 +76,14 @@ assert_eq!(decompress(&compressed, payload.len())?, payload);
 | `frame` | yes | `std` | LZ4 frame format (`FrameEncoder`, `FrameDecoder`, one-shot frame helpers) |
 | `std` | yes | `alloc` | Standard library support (`std::io`, `std::error::Error`) |
 | `alloc` | yes | — | Allocating block APIs (`compress`, `try_compress`, `decompress`, `CompressTable::try_compress`) |
+| `enough` | no | — | Cooperative cancellation (`*_with_stop`, `FrameEncoder::with_stop`, `FrameDecoder::with_stop`) via [`enough`](https://crates.io/crates/enough) (0 deps, heapless `no_std`, MSRV 1.85) |
+| `how-far` | no | `alloc`, `enough` | Cooperative cancellation + uncompressed-byte progress reporting (`*_with_pulse`, `FrameEncoder::with_pulse`, `FrameDecoder::with_pulse`) via [`how-far`](https://crates.io/crates/how-far) (MSRV 1.88) |
 
-For heapless `no_std` (embedded or minimal WebAssembly), set `default-features = false` and use `block::compress_into`, `block::compress_into_with_table`, `block::decompress_into`, and `block::decompress_size_prepended_into`.
-
+For heapless `no_std` (embedded or minimal WebAssembly), set `default-features = false` and use `block::compress_into`, `block::compress_into_with_table`, `block::decompress_into`, and `block::decompress_size_prepended_into`. When `enough` or `how-far` is disabled (or not used at a call site), cancellation checkpoints are completely compiled out of the hot loops.
 
 ## Minimum supported Rust version
 
-`zenlz4` builds on Rust **1.85** and newer (edition 2024).
+`zenlz4` builds on Rust **1.85** and newer (edition 2024), including with `--features enough`. The optional `how-far` feature requires Rust **1.88**+.
 
 ## AI-Generated Code Notice
 
@@ -103,7 +101,11 @@ Sustainably maintained by [Imazen](https://www.imazen.io). Our business, for the
 
 ### Production Supply Chain (`zenlz4`)
 
-Non-dev (`[dependencies]`) graph: **0 crates** (0 direct, 0 transitive) — dev/test/bench dependencies excluded.
+Default `[dependencies]` graph: **0 crates** (0 direct, 0 transitive) — dev/test/bench dependencies excluded.
+
+Optional features (off by default):
+- `enough` — [`enough`](https://crates.io/crates/enough) (0 transitive deps, `no_std`, Imazen)
+- `how-far` — [`how-far`](https://crates.io/crates/how-far) + `enough` (Imazen)
 
 ## Part of the Imazen Ecosystem
 

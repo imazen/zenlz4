@@ -1,5 +1,5 @@
 # zenlz4 public API — additions from non-default features
-# features: alloc,frame,std
+# features: alloc,enough,frame,how-far,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -7,4 +7,63 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 
-(no additional public surface)
+## summary
+#
+#   free functions                             16
+#   inherent methods                            4
+#   enum variants                               3
+#   trait roster entries (type × trait)         6
+#   auto-trait exceptions                       3
+#
+# per-module pub lines:
+#   (root)                            4
+#   block                            10
+#   frame                             9
+
+## items (23 lines)
+
+pub block::CompressError::Stopped(enough::reason::StopReason)
+pub block::DecompressError::Stopped(enough::reason::StopReason)
+pub fn block::compress_into_with_pulse(&[u8], &mut [u8], &dyn how_far::pulse::Pulse) -> core::result::Result<usize, block::CompressError>
+pub fn block::compress_into_with_stop(&[u8], &mut [u8], &dyn enough::Stop) -> core::result::Result<usize, block::CompressError>
+pub fn block::decompress_into_with_pulse(&[u8], &mut [u8], &dyn how_far::pulse::Pulse) -> core::result::Result<usize, block::DecompressError>
+pub fn block::decompress_into_with_stop(&[u8], &mut [u8], &dyn enough::Stop) -> core::result::Result<usize, block::DecompressError>
+pub fn block::decompress_size_prepended_with_limit_and_pulse(&[u8], usize, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub fn block::decompress_size_prepended_with_limit_and_stop(&[u8], usize, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, block::DecompressError>
+pub fn block::try_compress_with_pulse(&[u8], &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
+pub fn block::try_compress_with_stop(&[u8], &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, block::CompressError>
+pub frame::Error::Stopped(enough::reason::StopReason)
+pub fn frame::FrameDecoder<R>::with_pulse(self, impl how_far::pulse::Pulse + 'static) -> Self
+pub fn frame::FrameDecoder<R>::with_stop(self, impl enough::Stop + 'static) -> Self
+pub fn frame::FrameEncoder<W>::with_pulse(self, impl how_far::pulse::Pulse + 'static) -> Self
+pub fn frame::FrameEncoder<W>::with_stop(self, impl enough::Stop + 'static) -> Self
+pub fn frame::compress_with_pulse(&[u8], frame::FrameInfo, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn frame::compress_with_stop(&[u8], frame::FrameInfo, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn frame::decompress_with_limit_and_pulse(&[u8], usize, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn frame::decompress_with_limit_and_stop(&[u8], usize, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn compress_frame_with_pulse(&[u8], frame::FrameInfo, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn compress_frame_with_stop(&[u8], frame::FrameInfo, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn decompress_frame_with_limit_and_pulse(&[u8], usize, &dyn how_far::pulse::Pulse) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+pub fn decompress_frame_with_limit_and_stop(&[u8], usize, &dyn enough::Stop) -> core::result::Result<alloc::vec::Vec<u8>, frame::Error>
+
+## trait impls (3 types)
+
+block::CompressError: From<enough::reason::StopReason>, enough::reason::AsStopReason
+block::DecompressError: From<enough::reason::StopReason>, enough::reason::AsStopReason
+frame::Error: From<enough::reason::StopReason>, enough::reason::AsStopReason
+
+## auto traits
+
+0 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+frame::AutoFinishEncoder<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+frame::FrameDecoder<R>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+frame::FrameEncoder<W>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+
+## removed by features (6 lines)
+
+impl<W> core::panic::unwind_safe::RefUnwindSafe for frame::AutoFinishEncoder<W> where core::option::Option<frame::FrameEncoder<W>>: core::panic::unwind_safe::RefUnwindSafe
+impl<W> core::panic::unwind_safe::UnwindSafe for frame::AutoFinishEncoder<W> where core::option::Option<frame::FrameEncoder<W>>: core::panic::unwind_safe::UnwindSafe
+impl<R> core::panic::unwind_safe::RefUnwindSafe for frame::FrameDecoder<R> where R: core::panic::unwind_safe::RefUnwindSafe
+impl<R> core::panic::unwind_safe::UnwindSafe for frame::FrameDecoder<R> where R: core::panic::unwind_safe::UnwindSafe
+impl<W> core::panic::unwind_safe::RefUnwindSafe for frame::FrameEncoder<W> where W: core::panic::unwind_safe::RefUnwindSafe
+impl<W> core::panic::unwind_safe::UnwindSafe for frame::FrameEncoder<W> where W: core::panic::unwind_safe::UnwindSafe

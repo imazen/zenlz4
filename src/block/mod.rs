@@ -21,6 +21,10 @@ pub(crate) mod compress;
 pub(crate) mod decompress;
 pub(crate) mod hashtable;
 
+#[cfg(feature = "enough")]
+pub use compress::compress_into_with_stop;
+#[cfg(all(feature = "alloc", feature = "enough"))]
+pub use compress::try_compress_with_stop;
 pub use compress::{
     CompressTable, checked_max_compressed_size, compress_into, compress_into_with_dict,
     compress_into_with_table, max_compressed_size,
@@ -31,6 +35,13 @@ pub use compress::{
     try_compress, try_compress_prepend_size, try_compress_prepend_size_with_dict,
     try_compress_with_dict,
 };
+#[cfg(feature = "how-far")]
+pub use compress::{compress_into_with_pulse, try_compress_with_pulse};
+
+#[cfg(feature = "enough")]
+pub use decompress::decompress_into_with_stop;
+#[cfg(all(feature = "alloc", feature = "enough"))]
+pub use decompress::decompress_size_prepended_with_limit_and_stop;
 #[cfg(feature = "alloc")]
 pub use decompress::{
     decompress, decompress_size_prepended, decompress_size_prepended_with_dict,
@@ -38,6 +49,8 @@ pub use decompress::{
     decompress_with_dict,
 };
 pub use decompress::{decompress_into, decompress_into_with_dict, decompress_size_prepended_into};
+#[cfg(feature = "how-far")]
+pub use decompress::{decompress_into_with_pulse, decompress_size_prepended_with_limit_and_pulse};
 
 use core::{error::Error, fmt};
 
@@ -97,6 +110,10 @@ pub enum DecompressError {
     IntegerOverflow,
     /// Failed to allocate the output buffer.
     AllocationFailed,
+    /// Operation was cancelled via cooperative cancellation (`enough` / `how-far`).
+    #[cfg(feature = "enough")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+    Stopped(enough::StopReason),
 }
 
 /// Errors that can occur during LZ4 block compression.
@@ -114,6 +131,48 @@ pub enum CompressError {
     InputTooLarge,
     /// Failed to allocate an internal or output buffer.
     AllocationFailed,
+    /// Operation was cancelled via cooperative cancellation (`enough` / `how-far`).
+    #[cfg(feature = "enough")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
+    Stopped(enough::StopReason),
+}
+
+#[cfg(feature = "enough")]
+impl From<enough::StopReason> for DecompressError {
+    #[inline]
+    fn from(reason: enough::StopReason) -> Self {
+        Self::Stopped(reason)
+    }
+}
+
+#[cfg(feature = "enough")]
+impl enough::AsStopReason for DecompressError {
+    #[inline]
+    fn as_stop_reason(&self) -> Option<enough::StopReason> {
+        match self {
+            Self::Stopped(reason) => Some(*reason),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(feature = "enough")]
+impl From<enough::StopReason> for CompressError {
+    #[inline]
+    fn from(reason: enough::StopReason) -> Self {
+        Self::Stopped(reason)
+    }
+}
+
+#[cfg(feature = "enough")]
+impl enough::AsStopReason for CompressError {
+    #[inline]
+    fn as_stop_reason(&self) -> Option<enough::StopReason> {
+        match self {
+            Self::Stopped(reason) => Some(*reason),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for DecompressError {
@@ -135,6 +194,8 @@ impl fmt::Display for DecompressError {
             }
             Self::IntegerOverflow => f.write_str("length extension integer overflow"),
             Self::AllocationFailed => f.write_str("failed to allocate decompression buffer"),
+            #[cfg(feature = "enough")]
+            Self::Stopped(reason) => write!(f, "LZ4 decompression stopped: {reason}"),
         }
     }
 }
@@ -151,6 +212,8 @@ impl fmt::Display for CompressError {
                 "input exceeds maximum LZ4 block size of {MAX_INPUT_SIZE} bytes"
             ),
             Self::AllocationFailed => f.write_str("failed to allocate compression buffer"),
+            #[cfg(feature = "enough")]
+            Self::Stopped(reason) => write!(f, "LZ4 compression stopped: {reason}"),
         }
     }
 }
