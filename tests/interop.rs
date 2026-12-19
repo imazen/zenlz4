@@ -524,6 +524,75 @@ fn decompression_bomb_limits_enforced() {
 }
 
 #[test]
+fn extreme_whitespace_log_never_hits_expansion_bound() {
+    use zenlz4::frame::{DecodeStatus, StreamDecoder};
+
+    // 4 MiB pure spaces (asymptotic worst-case LZ4 expansion: ~253x)
+    let pure_spaces = vec![b' '; 4 * 1024 * 1024];
+
+    // 4 MiB realistic whitespace-dominated log (98% spaces + short log entries)
+    let mut ws_log = Vec::with_capacity(4 * 1024 * 1024);
+    let line_prefix = b"2026-12-18T00:00:00Z INFO ";
+    let pad = vec![b' '; 4000];
+    while ws_log.len() < 4 * 1024 * 1024 {
+        let take_p = line_prefix.len().min(4 * 1024 * 1024 - ws_log.len());
+        ws_log.extend_from_slice(&line_prefix[..take_p]);
+        let take_pad = pad.len().min(4 * 1024 * 1024 - ws_log.len());
+        ws_log.extend_from_slice(&pad[..take_pad]);
+        if ws_log.len() < 4 * 1024 * 1024 {
+            ws_log.push(b'\n');
+        }
+    }
+
+    for payload in [&pure_spaces, &ws_log] {
+        // 1. zenlz4 block size-prepended + raw block
+        let cp = compress_prepend_size(payload);
+        let raw = &cp[4..];
+        assert!(
+            raw.len() * 255 >= payload.len(),
+            "LZ4 wire invariant violated: {} * 255 < {}",
+            raw.len(),
+            payload.len()
+        );
+        assert_eq!(decompress_size_prepended(&cp).unwrap(), *payload);
+        assert_eq!(decompress(raw, payload.len()).unwrap(), *payload);
+
+        // 2. C liblz4 & LZ4-HC tightest possible encoding -> zenlz4 block decode
+        let mut hc_comp = Vec::new();
+        lzzzz::lz4_hc::compress_to_vec(payload, &mut hc_comp, lzzzz::lz4_hc::CLEVEL_MAX).unwrap();
+        assert!(
+            hc_comp.len() * 255 >= payload.len(),
+            "LZ4-HC invariant violated: {} * 255 < {}",
+            hc_comp.len(),
+            payload.len()
+        );
+        assert_eq!(decompress(&hc_comp, payload.len()).unwrap(), *payload);
+
+        // 3. One-shot frame (1 GiB default cap)
+        let framed = compress_frame(payload).unwrap();
+        assert_eq!(decompress_frame(&framed).unwrap(), *payload);
+
+        // 4. Sans-I/O StreamDecoder (unbounded by default, tiny 13-byte chunks)
+        let mut dec = StreamDecoder::new();
+        let mut streamed = Vec::with_capacity(payload.len());
+        for chunk in framed.chunks(13) {
+            let mut pos = 0;
+            while pos < chunk.len() {
+                let (consumed, status) = dec.decode(&chunk[pos..]).unwrap();
+                pos += consumed;
+                if status == DecodeStatus::HasOutput {
+                    streamed.extend_from_slice(dec.output());
+                    let n = dec.output().len();
+                    dec.consume_output(n);
+                }
+            }
+        }
+        dec.finish().unwrap();
+        assert_eq!(streamed, *payload);
+    }
+}
+
+#[test]
 fn compress_table_reuse_and_upgrade() {
     let mut table = CompressTable::small();
     let small_in = make_text_corpus(2048);
