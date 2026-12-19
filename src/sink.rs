@@ -1,27 +1,4 @@
-#[cfg(feature = "frame")]
-use alloc::collections::TryReserveError;
-#[cfg(feature = "frame")]
-use alloc::vec::Vec;
-
 use crate::fastcpy::slice_copy;
-
-/// Prepares `vec` to hold `offset + required_capacity` bytes and returns a
-/// [`SliceSink`] writing into `&mut vec[offset..]` starting at `pos`.
-#[inline]
-#[cfg(feature = "frame")]
-pub(crate) fn try_vec_sink_for_compression(
-    vec: &mut Vec<u8>,
-    offset: usize,
-    pos: usize,
-    required_capacity: usize,
-) -> Result<SliceSink<'_>, TryReserveError> {
-    let total = offset.saturating_add(required_capacity);
-    if total > vec.len() {
-        vec.try_reserve(total - vec.len())?;
-        vec.resize(total, 0);
-    }
-    Ok(SliceSink::new(&mut vec[offset..], pos))
-}
 
 /// Safe write cursor over a caller-owned `&mut [u8]` output buffer.
 pub(crate) struct SliceSink<'a> {

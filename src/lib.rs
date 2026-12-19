@@ -10,13 +10,15 @@
 //!
 //! This crate supports both standard LZ4 formats:
 //!
-//! - **LZ4 Frame format** (`frame` module, enabled by default): streaming
-//!   `frame::FrameEncoder` (`std::io::Write`) and `frame::FrameDecoder`
-//!   (`std::io::Read` / `BufRead`), plus one-shot `compress_frame`,
+//! - **LZ4 Frame format** (`frame` module, enabled by default, works in
+//!   `no_std + alloc`): sans-I/O `frame::StreamEncoder` and
+//!   `frame::StreamDecoder`, one-shot `compress_frame`,
 //!   `compress_frame_with_info`, `decompress_frame`, and
-//!   `decompress_frame_with_limit`. Prefer the frame format unless you
-//!   specifically need raw blocks: frames carry magic bytes, block sizes, and
-//!   xxHash32 integrity checksums (enabled by default).
+//!   `decompress_frame_with_limit`, plus `std::io` adapters
+//!   `frame::FrameEncoder` (`Write`) and `frame::FrameDecoder`
+//!   (`Read` / `BufRead`) when `std` is enabled. Prefer the frame format
+//!   unless you specifically need raw blocks: frames carry magic bytes, block
+//!   sizes, and xxHash32 integrity checksums (enabled by default).
 //! - **LZ4 Block format** ([`block`], works in `no_std`, even without `alloc`):
 //!   raw blocks ([`block::compress_into`], [`block::decompress_into`]),
 //!   size-prepended blocks, external dictionaries, and reusable
@@ -33,10 +35,10 @@
 //! # }
 //! ```
 //!
-//! # Example: streaming frame format
+//! # Example: streaming frame format (`std`)
 //!
 //! ```no_run
-//! # #[cfg(feature = "frame")] {
+//! # #[cfg(all(feature = "frame", feature = "std"))] {
 //! use std::io;
 //! let stdin = io::stdin();
 //! let stdout = io::stdout();
@@ -61,9 +63,11 @@
 //!
 //! # Feature Flags
 //!
-//! - `frame` *(default, implies `std`)*: LZ4 frame format with internal
-//!   pure-safe xxHash32 checksums (zero external dependencies).
-//! - `std` *(default, implies `alloc`)*: `std::io` and `std::error::Error`
+//! - `frame` *(default, implies `alloc`)*: LZ4 frame format (sans-I/O
+//!   `StreamEncoder`/`StreamDecoder` and one-shot frame helpers, `no_std + alloc`,
+//!   internal pure-safe xxHash32 checksums, zero external dependencies).
+//! - `std` *(default, implies `alloc`)*: `std::io` streaming adapters
+//!   (`FrameEncoder`, `FrameDecoder`, `AutoFinishEncoder`) and `std::io::Error`
 //!   integration.
 //! - `alloc` *(implied by `std`)*: allocating convenience APIs returning `Vec<u8>`.
 //! - `enough` *(optional)*: cooperative cancellation via `enough::Stop` (works

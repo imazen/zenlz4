@@ -360,16 +360,27 @@ fn truncated_standard_frame_is_rejected_not_silent_eof() {
     let encoded = compress_frame(&data).unwrap();
 
     // Truncated right after 4-byte magic
-    let err = decompress_frame(&encoded[..4]).unwrap_err();
-    assert!(matches!(err, FrameError::IoError(e) if e.kind() == ErrorKind::UnexpectedEof));
+    assert!(matches!(
+        decompress_frame(&encoded[..4]),
+        Err(FrameError::UnexpectedEof)
+    ));
+    let mut out = Vec::new();
+    let io_err = FrameDecoder::new(&encoded[..4])
+        .read_to_end(&mut out)
+        .unwrap_err();
+    assert_eq!(io_err.kind(), ErrorKind::UnexpectedEof);
 
     // Truncated right before EndMark + content checksum (last 8 bytes stripped)
-    let err = decompress_frame(&encoded[..encoded.len() - 8]).unwrap_err();
-    assert!(matches!(err, FrameError::IoError(e) if e.kind() == ErrorKind::UnexpectedEof));
+    assert!(matches!(
+        decompress_frame(&encoded[..encoded.len() - 8]),
+        Err(FrameError::UnexpectedEof)
+    ));
 
     // Truncated inside content checksum (last 2 bytes stripped)
-    let err = decompress_frame(&encoded[..encoded.len() - 2]).unwrap_err();
-    assert!(matches!(err, FrameError::IoError(e) if e.kind() == ErrorKind::UnexpectedEof));
+    assert!(matches!(
+        decompress_frame(&encoded[..encoded.len() - 2]),
+        Err(FrameError::UnexpectedEof)
+    ));
 }
 
 #[test]

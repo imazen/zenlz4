@@ -71,14 +71,14 @@ assert_eq!(decompress(&compressed, payload.len())?, payload);
 
 - **LZ4 frame dictionary IDs** (`FLG.DictID`): frames declaring an external dictionary ID return `frame::Error::DictionaryNotSupported`. Raw block dictionaries (`block::compress_with_dict` / `decompress_with_dict`) are supported.
 - **LZ4-HC (high-compression) encoding:** `zenlz4` implements standard fast LZ4 encoding; it decodes LZ4-HC blocks and frames produced by `liblz4` seamlessly.
-- **`no_std` frame streaming:** the `frame` module implements `std::io::{Read, BufRead, Write}` and requires `std`. The `block` module supports `no_std` both with and without `alloc`.
+- **Heapless LZ4 frames:** the `frame` module works in `no_std + alloc` (sans-I/O `StreamEncoder` / `StreamDecoder` and one-shot `compress_frame` / `decompress_frame`), while `FrameEncoder` / `FrameDecoder` (`std::io`) require `std`. For heapless `no_std` (no allocator), use `block`.
 
 ## Feature flags
 
 | Feature | Default | Implies | Description |
 |---|---:|---|---|
-| `frame` | yes | `std` | LZ4 frame format (`FrameEncoder`, `FrameDecoder`, one-shot frame helpers) |
-| `std` | yes | `alloc` | Standard library support (`std::io`, `std::error::Error`) |
+| `frame` | yes | `alloc` | Sans-I/O LZ4 frame format (`StreamEncoder`, `StreamDecoder`, one-shot frame helpers, `no_std + alloc`) |
+| `std` | yes | `alloc` | `std::io` frame adapters (`FrameEncoder`, `FrameDecoder`, `AutoFinishEncoder`) and `std::io::Error` conversions |
 | `alloc` | yes | — | Allocating block APIs (`compress`, `try_compress`, `decompress`, `CompressTable::try_compress`) |
 | `enough` | no | — | Cooperative cancellation (`*_with_stop`, `FrameEncoder::with_stop`, `FrameDecoder::with_stop`) via [`enough`](https://crates.io/crates/enough) (0 deps, heapless `no_std`, MSRV 1.85) |
 | `how-far` | no | `alloc`, `enough` | Cooperative cancellation + uncompressed-byte progress reporting (`*_with_pulse`, `FrameEncoder::with_pulse`, `FrameDecoder::with_pulse`) via [`how-far`](https://crates.io/crates/how-far) (MSRV 1.88) |

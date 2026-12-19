@@ -54,6 +54,9 @@ jobs:
           cargo test --no-default-features --lib --test no_alloc
           cargo test --no-default-features --features alloc --lib
           cargo test --no-default-features --features enough --lib --test no_alloc
+          cargo test --no-default-features --features frame --lib --test sans_io
+          cargo test --no-default-features --features frame --doc
+          cargo test --no-default-features --features frame,enough --lib --test sans_io
           cargo test --no-default-features --features std --lib
           cargo test --features enough --lib --test cancellation
           cargo test --all-features --lib --tests
@@ -65,7 +68,9 @@ jobs:
           cargo check --target wasm32-unknown-unknown --no-default-features
           cargo check --target wasm32-unknown-unknown --no-default-features --features enough
           cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
-          RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features alloc
+          cargo check --target wasm32-unknown-unknown --no-default-features --features frame
+          cargo check --target wasm32-unknown-unknown --no-default-features --features frame,enough
+          RUSTFLAGS="-C target-feature=+simd128" cargo check --target wasm32-unknown-unknown --no-default-features --features frame
 
   test-i686:
     name: Test (i686-unknown-linux-gnu)
@@ -99,6 +104,7 @@ jobs:
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo clippy --no-default-features --lib --test no_alloc -- -D warnings
       - run: cargo clippy --no-default-features --features enough --lib -- -D warnings
+      - run: cargo clippy --no-default-features --features frame --lib --test sans_io -- -D warnings
       - run: cargo clippy --no-default-features --features alloc --lib -- -D warnings
 
   fmt:
@@ -124,6 +130,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-default-features --no-deps
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-default-features --features frame --no-deps
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 
   package:
@@ -152,4 +159,6 @@ jobs:
       - run: cargo check --lib --features enough
       - run: cargo check --lib --no-default-features
       - run: cargo check --lib --no-default-features --features enough
+      - run: cargo check --lib --no-default-features --features frame
+      - run: cargo check --lib --no-default-features --features frame,enough
       - run: cargo check --lib --no-default-features --features alloc

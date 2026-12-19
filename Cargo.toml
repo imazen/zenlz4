@@ -51,10 +51,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["std", "frame"]
-## Support for the LZ4 frame format (`FrameEncoder`, `FrameDecoder`, one-shot frame APIs).
-## Implies `std`.
-frame = ["std"]
-## Standard library support (`std::io`, `std::error::Error`). Implies `alloc`.
+## Support for the LZ4 frame format (`StreamEncoder`, `StreamDecoder`, one-shot frame APIs).
+## Works in `no_std + alloc`; combine with `std` for `FrameEncoder`/`FrameDecoder` (`std::io`).
+frame = ["alloc"]
+## Standard library support (`std::io` streaming adapters `FrameEncoder`/`FrameDecoder`). Implies `alloc`.
 std = ["alloc"]
 ## Allocating block APIs (`compress`, `decompress`, etc. returning `Vec<u8>`).
 alloc = []
@@ -87,4 +87,4 @@ opt-level = 3
 [[bench]]
 name = "throughput"
 harness = false
-required-features = ["frame"]
+required-features = ["frame", "std"]

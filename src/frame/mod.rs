@@ -1,8 +1,8 @@
-//! LZ4 Frame Format
+//! LZ4 Frame Format (`no_std + alloc`, with optional `std::io` adapters).
 //!
 //! As defined in <https://github.com/lz4/lz4/blob/dev/doc/lz4_Frame_format.md>.
 //!
-//! # Example: one-shot compression and decompression
+//! # Example: one-shot compression and decompression (`no_std + alloc`)
 //!
 //! ```
 //! let input = b"Hello, LZ4 frame format! Hello, LZ4 frame format!";
@@ -11,9 +11,36 @@
 //! assert_eq!(decompressed, input);
 //! ```
 //!
-//! # Example: streaming compression
+//! # Example: sans-I/O streaming decode (`no_std + alloc`, Tokio / WASM friendly)
+//!
+//! ```
+//! use zenlz4::frame::{DecodeStatus, StreamDecoder};
+//!
+//! let input = b"Hello, sans-I/O LZ4 frame streaming! Hello, sans-I/O LZ4 frame streaming!";
+//! let compressed = zenlz4::frame::compress(input).unwrap();
+//!
+//! let mut dec = StreamDecoder::new().with_max_output_size(1024);
+//! let mut out = Vec::new();
+//! for chunk in compressed.chunks(7) {
+//!     let mut pos = 0;
+//!     while pos < chunk.len() {
+//!         let (consumed, status) = dec.decode(&chunk[pos..]).unwrap();
+//!         pos += consumed;
+//!         if status == DecodeStatus::HasOutput {
+//!             out.extend_from_slice(dec.output());
+//!             let n = dec.output().len();
+//!             dec.consume_output(n);
+//!         }
+//!     }
+//! }
+//! dec.finish().unwrap();
+//! assert_eq!(out, input);
+//! ```
+//!
+//! # Example: `std::io` streaming compression (`std` feature)
 //!
 //! ```no_run
+//! # #[cfg(feature = "std")] {
 //! use std::io;
 //! let stdin = io::stdin();
 //! let stdout = io::stdout();
@@ -21,25 +48,32 @@
 //! let mut wtr = zenlz4::frame::FrameEncoder::new(stdout.lock());
 //! io::copy(&mut rdr, &mut wtr).expect("I/O operation failed");
 //! wtr.finish().unwrap();
+//! # }
 //! ```
 
-use std::{
-    fmt,
-    io::{self, BufRead as _},
-};
+use alloc::vec::Vec;
+use core::fmt;
+#[cfg(feature = "std")]
+use std::io;
 
 pub(crate) mod decoder;
 pub(crate) mod encoder;
 pub(crate) mod header;
 
+#[cfg(feature = "std")]
 pub use decoder::FrameDecoder;
+pub use decoder::{DecodeStatus, StreamDecoder};
+pub use encoder::StreamEncoder;
+#[cfg(feature = "std")]
 pub use encoder::{AutoFinishEncoder, FrameEncoder};
 pub use header::{BlockMode, BlockSize, FrameInfo};
 
-/// Default maximum decompressed output size enforced by [`decompress`]
-/// (1 GiB) to guard against decompression bombs on untrusted input.
+use crate::block::{CompressError, DecompressError};
+
+/// Default maximum decompressed output size enforced by [`decompress`] (1 GiB).
 ///
-/// Use [`decompress_with_limit`] to specify a custom limit.
+/// Use [`decompress_with_limit`] or [`StreamDecoder::with_max_output_size`] to
+/// configure a stricter limit on untrusted input.
 pub const DEFAULT_MAX_FRAME_DECOMPRESS_SIZE: usize = 1024 * 1024 * 1024;
 
 /// Errors that can occur during LZ4 frame compression or decompression.
@@ -47,61 +81,74 @@ pub const DEFAULT_MAX_FRAME_DECOMPRESS_SIZE: usize = 1024 * 1024 * 1024;
 #[non_exhaustive]
 pub enum Error {
     /// Block compression error.
-    CompressionError(crate::block::CompressError),
+    CompressionError(CompressError),
     /// Block decompression error.
-    DecompressionError(crate::block::DecompressError),
-    /// Underlying I/O error.
+    DecompressionError(DecompressError),
+    /// Underlying `std::io::Error` (only with the `std` feature).
+    #[cfg(feature = "std")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     IoError(io::Error),
-    /// Unsupported block size code in frame descriptor.
+    /// Input ended unexpectedly before the frame terminated cleanly.
+    UnexpectedEof,
+    /// An unsupported block size code was encountered in a frame header.
     UnsupportedBlockSize(u8),
-    /// Unsupported frame format version bits.
+    /// An unsupported LZ4 frame format version was encountered.
     UnsupportedVersion(u8),
-    /// Input does not begin with a valid LZ4 frame magic number.
+    /// The stream did not start with a valid LZ4 frame magic number.
     WrongMagicNumber,
-    /// Reserved bits in FLG or BD descriptor bytes were non-zero.
+    /// Reserved bits were set in the LZ4 frame header.
     ReservedBitsSet,
-    /// Block size header is malformed.
+    /// Block header metadata was invalid.
     InvalidBlockInfo,
-    /// Block payload size exceeds the frame's maximum block size.
+    /// A block exceeded the frame's declared maximum block size.
     BlockTooBig,
-    /// Frame header xxHash32 checksum mismatch.
+    /// The frame header xxHash32 checksum did not match.
     HeaderChecksumError,
-    /// Block xxHash32 checksum mismatch.
+    /// A block's xxHash32 checksum did not match.
     BlockChecksumError,
-    /// Content xxHash32 checksum mismatch.
+    /// The frame's trailing xxHash32 content checksum did not match.
     ContentChecksumError,
-    /// Encountered a skippable frame with the given payload length in bytes.
-    ///
-    /// Callers may skip this many bytes from the underlying reader via
-    /// [`FrameDecoder::get_mut`] and continue reading subsequent frames.
+    /// A skippable LZ4 frame was encountered, carrying its user-data length in bytes.
     SkippableFrame(u32),
-    /// Frame references an external dictionary ID, which is not supported.
+    /// The frame requested an external dictionary ID, which is not supported.
     DictionaryNotSupported,
-    /// Actual decompressed length does not match the frame header's content size.
+    /// Decoded or encoded content length did not match the frame header's declared size.
     ContentLengthError {
-        /// Content length declared in the frame header.
+        /// Declared content size from the frame header.
         expected: u64,
-        /// Actual number of decompressed bytes.
+        /// Actual number of uncompressed bytes processed.
         actual: u64,
     },
-    /// Decompressed output would exceed the configured output size limit.
+    /// Decompressed output exceeded the configured maximum output size.
     OutputTooLarge {
-        /// Configured maximum allowed decompressed bytes.
+        /// Configured upper bound in bytes.
         max: u64,
     },
-    /// Frame's declared block size exceeds the decoder's configured limit.
+    /// Frame header declared a block size larger than the configured maximum.
     BlockSizeExceeded {
-        /// Frame's declared maximum block size in bytes.
+        /// Block size declared in the frame header.
         block_size: usize,
-        /// Configured maximum allowed block size in bytes.
+        /// Configured upper bound in bytes.
         max_block_size: usize,
     },
-    /// Failed to allocate an internal frame buffer.
+    /// Heap allocation failed while preparing frame buffers.
     AllocationFailed,
-    /// Operation was cancelled via cooperative cancellation (`enough` / `how-far`).
+    /// Operation was cooperatively stopped via `enough::Stop` or `how_far::Pulse`.
     #[cfg(feature = "enough")]
     #[cfg_attr(docsrs, doc(cfg(feature = "enough")))]
     Stopped(enough::StopReason),
+}
+
+impl From<CompressError> for Error {
+    fn from(e: CompressError) -> Self {
+        Error::CompressionError(e)
+    }
+}
+
+impl From<DecompressError> for Error {
+    fn from(e: DecompressError) -> Self {
+        Error::DecompressionError(e)
+    }
 }
 
 #[cfg(feature = "enough")]
@@ -125,10 +172,12 @@ impl enough::AsStopReason for Error {
     }
 }
 
+#[cfg(feature = "std")]
 impl From<Error> for io::Error {
     fn from(e: Error) -> Self {
         match e {
             Error::IoError(e) => e,
+            Error::UnexpectedEof => io::Error::new(io::ErrorKind::UnexpectedEof, e),
             Error::AllocationFailed => io::Error::new(io::ErrorKind::OutOfMemory, e),
             Error::CompressionError(_)
             | Error::DecompressionError(_)
@@ -152,6 +201,7 @@ impl From<Error> for io::Error {
     }
 }
 
+#[cfg(feature = "std")]
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         if e.get_ref()
@@ -170,7 +220,9 @@ impl fmt::Display for Error {
         match self {
             Self::CompressionError(e) => write!(f, "LZ4 block compression error: {e}"),
             Self::DecompressionError(e) => write!(f, "LZ4 block decompression error: {e}"),
+            #[cfg(feature = "std")]
             Self::IoError(e) => write!(f, "LZ4 frame I/O error: {e}"),
+            Self::UnexpectedEof => f.write_str("unexpected end of LZ4 frame input"),
             Self::UnsupportedBlockSize(code) => {
                 write!(f, "unsupported LZ4 frame block size code: {code}")
             }
@@ -212,11 +264,12 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+impl core::error::Error for Error {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::CompressionError(e) => Some(e),
             Self::DecompressionError(e) => Some(e),
+            #[cfg(feature = "std")]
             Self::IoError(e) => Some(e),
             _ => None,
         }
@@ -232,7 +285,7 @@ pub fn compress(input: &[u8]) -> Result<Vec<u8>, Error> {
 
 /// Compresses `input` into an LZ4 frame using the given [`FrameInfo`].
 pub fn compress_with_info(input: &[u8], frame_info: FrameInfo) -> Result<Vec<u8>, Error> {
-    FrameEncoder::with_info(Vec::new(), frame_info)
+    StreamEncoder::with_info(frame_info)
         .compress_all_with_progress(input, &mut crate::progress::Progress::none())
 }
 
@@ -264,7 +317,7 @@ pub fn compress_with_stop(
     frame_info: FrameInfo,
     stop: &dyn enough::Stop,
 ) -> Result<Vec<u8>, Error> {
-    FrameEncoder::with_info(Vec::new(), frame_info)
+    StreamEncoder::with_info(frame_info)
         .compress_all_with_progress(input, &mut crate::progress::Progress::stop(stop))
 }
 
@@ -278,7 +331,7 @@ pub fn compress_with_pulse(
     frame_info: FrameInfo,
     pulse: &dyn how_far::Pulse,
 ) -> Result<Vec<u8>, Error> {
-    FrameEncoder::with_info(Vec::new(), frame_info)
+    StreamEncoder::with_info(frame_info)
         .compress_all_with_progress(input, &mut crate::progress::Progress::pulse(pulse))
 }
 
@@ -326,25 +379,21 @@ fn decompress_with_limit_and_progress(
         #[cfg(feature = "enough")]
         progress.check_initial().map_err(Error::Stopped)?;
     }
-    let mut decoder = FrameDecoder::new(input).with_max_output_size(max_output_size as u64);
+    let mut decoder = StreamDecoder::new().with_max_output_size(max_output_size as u64);
     let mut out = Vec::new();
-    loop {
-        loop {
-            let chunk = decoder
-                .fill_buf_with_progress(progress)
-                .map_err(Error::from)?;
-            if chunk.is_empty() {
-                break;
-            }
+    let mut pos = 0usize;
+    while pos < input.len() {
+        let (consumed, status) = decoder.decode_with_progress(&input[pos..], progress)?;
+        pos += consumed;
+        if status == DecodeStatus::HasOutput {
+            let chunk = decoder.output();
             let len = chunk.len();
             out.try_reserve(len).map_err(|_| Error::AllocationFailed)?;
             out.extend_from_slice(chunk);
-            decoder.consume(len);
-        }
-        if decoder.get_ref().is_empty() {
-            break;
+            decoder.consume_output(len);
         }
     }
+    decoder.finish()?;
     if progress.is_active() {
         #[cfg(feature = "enough")]
         progress.finish().map_err(Error::Stopped)?;
