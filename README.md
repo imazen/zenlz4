@@ -12,13 +12,13 @@
   </picture>
 </a>
 
-Unconditionally safe (`#![forbid(unsafe_code)]`), zero-dependency pure Rust LZ4 block and frame compression and decompression — built for untrusted inputs, `no_std`, and compact WebAssembly.
+Fast, unconditionally safe (`#![forbid(unsafe_code)]`), zero-dependency pure Rust LZ4 block and frame compression — up to **11.9 GiB/s** block decode and **4.96 GiB/s** verified frame decode, built for untrusted inputs, `no_std`, and compact WebAssembly.
 
-`no_std` (heapless block, `alloc` frame) · `#![forbid(unsafe_code)]` · 0 default deps · MSRV 1.85 · MIT
+Up to 11.9 GiB/s decode · `#![forbid(unsafe_code)]` · 0 default deps · `no_std` (heapless block, `alloc` frame) · MSRV 1.85 · MIT
 
-- **Zero `unsafe`, zero default deps:** `#![forbid(unsafe_code)]` cannot be lifted by any Cargo feature; frame checksums use an internal pure-safe `xxhash32`.
-- **Hardened for untrusted inputs:** Fallible allocations (`try_reserve_exact`), a 1 GiB default cap on one-shot `decompress_frame`, provable `255×` LZ4 wire-format allocation bounding, and strict rejection of truncated standard frames.
-- **Sans-I/O, fast & tiny WASM:** `no_std + alloc` `StreamEncoder` / `StreamDecoder` (Tokio and WASM friendly), full C `liblz4` & `lz4_flex` interop, and a **1.9 KiB** (`980 B` gzipped) heapless `wasm32` block decoder.
+- **Safe Rust that beats unsafe & C:** Up to **11.9 GiB/s** block decode, **4.25 GiB/s** block encode, **4.96 GiB/s** checksummed frame decode, and **2.78 GiB/s** frame encode (Ryzen 9 7900X, [`zenbench`](https://github.com/imazen/zenlz4/blob/main/benchmarks/benchmark_2026-12-18.md)) — faster than both safe and unsafe `lz4_flex 0.14.2` on every decompression workload (up to **2.1×** on 720p RGBA screen frames) and faster than C `liblz4` on 7 of 8 frame benchmarks.
+- **Zero `unsafe`, zero default deps, tiny WASM:** `#![forbid(unsafe_code)]` cannot be lifted by any Cargo feature, frame checksums use an internal pure-safe `xxhash32`, and the heapless `wasm32` block decoder links to **1.9 KiB** (`980 B` gzipped).
+- **Hardened & sans-I/O:** Fallible allocations (`try_reserve_exact`), a 1 GiB default cap on one-shot `decompress_frame`, provable `255×` LZ4 wire-format allocation bounding, strict truncated-frame rejection, and `no_std + alloc` `StreamEncoder` / `StreamDecoder` (Tokio and WASM friendly).
 
 ## Quick start
 
