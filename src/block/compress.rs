@@ -148,7 +148,7 @@ fn backtrack_match(
 ///
 /// Bytes in `input[..input_pos]` form the in-buffer prefix window, and
 /// `ext_dict` logically precedes `input` when `USE_DICT` is true.
-#[inline(never)]
+#[inline]
 pub(crate) fn compress_internal<T: HashTable, const USE_DICT: bool>(
     input: &[u8],
     input_pos: usize,

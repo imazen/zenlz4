@@ -133,7 +133,7 @@ pub(crate) fn decompress_internal_with_progress<const USE_DICT: bool>(
     }
 }
 
-#[inline(never)]
+#[inline]
 fn decompress_internal_core<const USE_DICT: bool, const CHECK: bool>(
     mut input: &[u8],
     output: &mut [u8],
